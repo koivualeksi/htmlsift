@@ -6,6 +6,15 @@ All notable changes to htmlsift are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `mini` memory between pages. onnxruntime no longer keeps a memory arena, so each page's
+  memory is freed after it runs instead of held at its peak; this replaces the arena
+  shrink for pages estimated above 100 MB. On Linux (glibc), freed heap memory is also
+  handed back to the system after the model loads and after pages with more than 1,000
+  blocks. On Linux, memory after load drops from about 390 to 235 MB and between pages
+  from about 405 to 275 MB; on Windows, between pages from about 280 to 260 MB. Output
+  and speed are unchanged.
+
 ## [0.3.1] - 2026-11-26
 
 ### Changed

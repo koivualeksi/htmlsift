@@ -6,22 +6,34 @@ onnxruntime only -- no torch. The table is a per-id lookup, so embedding each di
 once gives the same rows as embedding every token, and memory scales with the page's
 vocabulary instead of its length.
 """
+import ctypes
+import sys
 from itertools import chain
 
 import numpy as np
 import onnxruntime as ort
 
-# onnxruntime's arena keeps its peak after a run. Pages estimated above SHRINK_MB give
-# the memory back when they finish; smaller pages keep the arena for speed.
-TABLE_KB_PER_ID = 1
-HEAD_KB_PER_BLOCK = 12
-SHRINK_MB = 100
 POOL_CHUNK = 32768                # tokens gathered per pooling batch
+TRIM_BLOCKS = 1000                # pages above this many blocks trim the heap after
 
 
-def arena_mb(n_unique, n_blocks):
-    """Estimated arena memory (MB) one page needs: table per distinct id + head per block."""
-    return (TABLE_KB_PER_ID * n_unique + HEAD_KB_PER_BLOCK * n_blocks) / 1024
+def _find_malloc_trim():
+    """glibc's malloc_trim, or None off Linux or on a libc without it (e.g. musl)."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        return ctypes.CDLL("libc.so.6").malloc_trim
+    except (OSError, AttributeError):
+        return None
+
+
+_MALLOC_TRIM = _find_malloc_trim()
+
+
+def trim_heap():
+    """Return freed heap memory to the OS (glibc malloc_trim). No-op elsewhere."""
+    if _MALLOC_TRIM is not None:
+        _MALLOC_TRIM(0)
 
 
 def pool(emb_u, inv, members):
@@ -46,23 +58,28 @@ def pool(emb_u, inv, members):
 
 def load_mini(table_path, head_path, threads=None):
     """The two mini graphs -> infer_fn(page) -> per-block probs (np.float32): the
-    (page -> probs) contract the extractor consumes."""
+    (page -> probs) contract the extractor consumes. The arena and memory pattern are
+    off so a page's tensors are freed after its run instead of held at peak."""
     opts = ort.SessionOptions()
+    opts.enable_cpu_mem_arena = False
+    opts.enable_mem_pattern = False
     if threads:
         opts.intra_op_num_threads, opts.inter_op_num_threads = threads, 1
     table = ort.InferenceSession(str(table_path), opts, providers=["CPUExecutionProvider"])
     head = ort.InferenceSession(str(head_path), opts, providers=["CPUExecutionProvider"])
-    shrink = ort.RunOptions()
-    shrink.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
 
-    def infer_fn(page):
+    def forward(page):
         uniq, inv = np.unique(page["ids"], return_inverse=True)
-        members = page["members"]
-        ro = shrink if arena_mb(len(uniq), len(members)) > SHRINK_MB else None
-        emb_u = table.run(["out"], {"ids": uniq.astype(np.int64)}, ro)[0]      # [U, H]
-        x = pool(emb_u, inv, members)                                          # [n, H]
+        emb_u = table.run(["out"], {"ids": uniq.astype(np.int64)})[0]          # [U, H]
+        x = pool(emb_u, inv, page["members"])                                  # [n, H]
         if page.get("feats") is not None:
             x = np.concatenate([x, page["feats"].astype(np.float32)], 1)       # [n, H+K]
-        logits = head.run(["logits"], {"x": x[None]}, ro)[0][0]                # [n]
+        logits = head.run(["logits"], {"x": x[None]})[0][0]                    # [n]
         return (1.0 / (1.0 + np.exp(-logits))).astype(np.float32)
+
+    def infer_fn(page):
+        probs = forward(page)
+        if len(page["members"]) > TRIM_BLOCKS:
+            trim_heap()
+        return probs
     return infer_fn

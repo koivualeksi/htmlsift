@@ -1,6 +1,6 @@
 """The mini forward: embedding distinct ids once must pool to exactly what embedding every
-token did, and only big pages shrink the arena. The real-model check needs a local bundle
-(HTMLSIFT_BUNDLE)."""
+token did, sessions run without the arena, and only big pages trim the heap. The
+real-model check needs a local bundle (HTMLSIFT_BUNDLE)."""
 import os
 from pathlib import Path
 
@@ -8,11 +8,10 @@ import numpy as np
 import pytest
 
 from htmlsift.core import onnx_infer
-from htmlsift.core.onnx_infer import arena_mb, load_mini, pool
+from htmlsift.core.onnx_infer import TRIM_BLOCKS, load_mini, pool, trim_heap
 
 DATA = Path(__file__).parent / "data"
 BUNDLE = os.environ.get("HTMLSIFT_BUNDLE")
-SHRINK_KEY = "memory.enable_memory_arena_shrinkage"
 
 
 def _full_pool(emb, members):
@@ -57,11 +56,14 @@ def test_pool_batches_match_unbatched(monkeypatch):
 
 
 class _FakeSession:
-    """Records each run's feed and run options; returns zeros of the right shape."""
+    """Records its session options and each run's feed and run options; returns zeros
+    of the right shape."""
+    opts = []
     runs = []
 
-    def __init__(self, path, *a, **k):
+    def __init__(self, path, sess_options=None, *a, **k):
         self.kind = "table" if "table" in path else "head"
+        _FakeSession.opts.append(sess_options)
 
     def run(self, names, feed, run_options=None):
         _FakeSession.runs.append((self.kind, feed, run_options))
@@ -71,21 +73,23 @@ class _FakeSession:
 
 
 @pytest.fixture
-def fake_infer(monkeypatch):
+def trims(monkeypatch):
+    """Counts heap trims instead of calling malloc_trim."""
+    calls = []
+    monkeypatch.setattr(onnx_infer, "_MALLOC_TRIM", calls.append)
+    return calls
+
+
+@pytest.fixture
+def fake_infer(monkeypatch, trims):
     monkeypatch.setattr(onnx_infer.ort, "InferenceSession", _FakeSession)
-    _FakeSession.runs = []
+    _FakeSession.opts, _FakeSession.runs = [], []
     return load_mini("table.onnx", "head.onnx")
 
 
 def _page(ids, n_blocks):
     ids = np.asarray(ids, dtype=np.int64)
     return {"ids": ids, "members": [[0]] * n_blocks, "feats": None}
-
-
-def _shrunk():
-    """Per run, whether arena shrinkage was requested."""
-    return [ro is not None and ro.get_run_config_entry(SHRINK_KEY) == "cpu:0"
-            for _, _, ro in _FakeSession.runs]
 
 
 def test_table_runs_once_on_distinct_ids(fake_infer):
@@ -95,18 +99,28 @@ def test_table_runs_once_on_distinct_ids(fake_infer):
     assert feed["ids"].dtype == np.int64
 
 
-def test_small_page_keeps_arena(fake_infer):
-    n = 8300
-    assert arena_mb(1, n) < onnx_infer.SHRINK_MB
-    fake_infer(_page([0], n))
-    assert _shrunk() == [False, False]
+def test_sessions_run_without_arena(fake_infer):
+    fake_infer(_page([0], 2))
+    assert len(_FakeSession.opts) == 2
+    for opts in _FakeSession.opts:
+        assert opts.enable_cpu_mem_arena is False and opts.enable_mem_pattern is False
+    assert [ro for _, _, ro in _FakeSession.runs] == [None, None]
 
 
-@pytest.mark.parametrize("n_unique, n_blocks", [(1, 8600), (103000, 1)])
-def test_big_page_shrinks_arena(fake_infer, n_unique, n_blocks):
-    assert arena_mb(n_unique, n_blocks) > onnx_infer.SHRINK_MB
-    fake_infer(_page(np.arange(n_unique), n_blocks))
-    assert _shrunk() == [True, True]
+@pytest.mark.parametrize("n_blocks, n_trims", [(1, 0), (TRIM_BLOCKS, 0), (TRIM_BLOCKS + 1, 1)])
+def test_only_big_pages_trim_heap(fake_infer, trims, n_blocks, n_trims):
+    fake_infer(_page([0], n_blocks))
+    assert len(trims) == n_trims
+
+
+def test_trim_heap_noop_without_malloc_trim(monkeypatch):
+    monkeypatch.setattr(onnx_infer, "_MALLOC_TRIM", None)
+    trim_heap()
+
+
+def test_trim_heap_on_this_platform():
+    assert (onnx_infer._MALLOC_TRIM is None) == (not onnx_infer.sys.platform.startswith("linux"))
+    trim_heap()
 
 
 @pytest.mark.skipif(not BUNDLE, reason="set HTMLSIFT_BUNDLE to a local mini bundle dir")
