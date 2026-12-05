@@ -42,6 +42,35 @@ def _check_threshold(threshold):
     return threshold
 
 
+class PageTooLarge(ValueError):
+    """The page is over max_bytes. .size and .max_bytes are in bytes."""
+
+    def __init__(self, size, max_bytes):
+        super().__init__(size, max_bytes)
+        self.size, self.max_bytes = size, max_bytes
+
+    def __str__(self):
+        return f"page is {self.size:,} bytes, over max_bytes={self.max_bytes:,}"
+
+
+def _check_max_bytes(max_bytes):
+    """max_bytes as an int or None; TypeError unless an integer, ValueError below 1."""
+    if max_bytes is None:
+        return None
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, numbers.Integral):
+        raise TypeError(f"max_bytes must be an integer or None, not {type(max_bytes).__name__}")
+    if max_bytes < 1:
+        raise ValueError(f"max_bytes must be at least 1, got {max_bytes}")
+    return int(max_bytes)
+
+
+def _page_bytes(html):
+    """Size of a str or bytes page in bytes: bytes as given, str as UTF-8."""
+    if isinstance(html, str) and not html.isascii():
+        return len(html.encode("utf-8"))
+    return len(html)
+
+
 def _plain_text(root, block_line, n_lines, probs, threshold=THRESHOLD):
     """The selected blocks as plain text, from a marker-free render of the same tree."""
     sel = [i for i, p in zip(block_line, probs, strict=True) if p > threshold]
@@ -99,7 +128,7 @@ class Extractor:
         return self._model
 
     def extract(self, html, output="text", with_blocks=False, *, encoding=None, base_url=None,
-                drop_title=False, dedup=False, threshold=THRESHOLD):
+                drop_title=False, dedup=False, threshold=THRESHOLD, max_bytes=None):
         """Extract main content from HTML, given as str or bytes.
 
         bytes are decoded by BOM, then encoding= (e.g. an HTTP or WARC charset), then the
@@ -121,12 +150,20 @@ class Extractor:
         earlier selected line (case, punctuation and markers ignored), keeping the first
         copy, in every output (not with_blocks). Lines in a <pre> are never deduped.
         threshold= keeps the lines whose probability is above it, 0 to 1: lower keeps more,
-        higher keeps less. Only the default 0.5 is benchmarked; with_blocks ignores it."""
+        higher keeps less. Only the default 0.5 is benchmarked; with_blocks ignores it.
+        max_bytes= raises PageTooLarge (a ValueError) for a page over that many bytes --
+        bytes as given, str as UTF-8 -- before it is parsed, with_blocks included; None
+        (default) sets no limit."""
         if output not in _OUTPUTS:
             raise ValueError(f"unknown output {output!r}; expected 'text', 'html', or 'markdown'")
         if base_url is not None and not isinstance(base_url, str):
             raise TypeError(f"base_url must be str or None, not {type(base_url).__name__}")
         threshold = _check_threshold(threshold)
+        max_bytes = _check_max_bytes(max_bytes)
+        if max_bytes is not None and isinstance(html, (str, bytes)):
+            size = _page_bytes(html)
+            if size > max_bytes:
+                raise PageTooLarge(size, max_bytes)
         (root, blocks, block_src, block_pieces, block_line, n_lines,
          probs) = self._predict(html, encoding)
         if with_blocks:
@@ -185,11 +222,11 @@ _CACHE = {}
 
 
 def extract(html, mode="mini", output="text", with_blocks=False, *, encoding=None,
-            base_url=None, drop_title=False, dedup=False, threshold=THRESHOLD):
+            base_url=None, drop_title=False, dedup=False, threshold=THRESHOLD, max_bytes=None):
     """Module-level convenience: extract with a per-mode cached Extractor."""
     ex = _CACHE.get(mode)
     if ex is None:
         ex = _CACHE[mode] = Extractor(mode)
     return ex.extract(html, output=output, with_blocks=with_blocks, encoding=encoding,
                       base_url=base_url, drop_title=drop_title, dedup=dedup,
-                      threshold=threshold)
+                      threshold=threshold, max_bytes=max_bytes)

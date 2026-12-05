@@ -109,6 +109,8 @@ def _extract(ap, args):
         ap.error("'-' (stdin) can be given only once")
     if not 0.0 <= args.threshold <= 1.0:
         ap.error(f"--threshold must be between 0 and 1, got {args.threshold}")
+    if args.max_bytes is not None and args.max_bytes < 1:
+        ap.error(f"--max-bytes must be at least 1, got {args.max_bytes}")
     if args.encoding is not None and resolve_encoding(args.encoding.strip()) is None:
         ap.error(f"unknown encoding: {args.encoding}")
     ex = Extractor(args.mode, device=args.device)
@@ -129,7 +131,8 @@ def _extract(ap, args):
                                              encoding=args.encoding, base_url=args.base_url,
                                              drop_title=args.drop_title,
                                              dedup=args.dedup,
-                                             threshold=args.threshold)
+                                             threshold=args.threshold,
+                                             max_bytes=args.max_bytes)
                     except Exception as e:
                         error = str(e) or type(e).__name__
                 failed = failed or error is not None
@@ -168,6 +171,9 @@ def main(argv=None):
     ex.add_argument("--threshold", type=float, default=THRESHOLD,
                     help="keep lines with probability above this, 0 to 1 (default 0.5); "
                          "lower keeps more")
+    ex.add_argument("--max-bytes", type=int, metavar="N",
+                    help="fail a page over N bytes instead of extracting it (default: no "
+                         "limit)")
     ex.add_argument("--jsonl", action="store_true",
                     help="always print JSON records, even for a single input")
 
