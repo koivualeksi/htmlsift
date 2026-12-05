@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from htmlsift import __version__
+from htmlsift import PageTooLarge, __version__
 from htmlsift.cli import main
 
 
@@ -25,9 +25,12 @@ class FakeExtractor:
         return object()
 
     def extract(self, html, output="text", *, encoding=None, base_url=None, drop_title=False,
-                dedup=False, threshold=0.5):
+                dedup=False, threshold=0.5, max_bytes=None):
         self.calls.append({"output": output, "encoding": encoding, "base_url": base_url,
-                           "drop_title": drop_title, "dedup": dedup, "threshold": threshold})
+                           "drop_title": drop_title, "dedup": dedup, "threshold": threshold,
+                           "max_bytes": max_bytes})
+        if max_bytes is not None and len(html) > max_bytes:
+            raise PageTooLarge(len(html), max_bytes)
         text = html.decode(encoding or "utf-8")
         if "FAIL" in text:
             raise ValueError("bad page")
@@ -184,7 +187,9 @@ def test_version_base_missing(monkeypatch, capsys):
 @pytest.mark.parametrize("argv", [["-", "-"], ["a.html", "--encoding", "bogus"],
                                   ["a.html", "--threshold", "1.5"],
                                   ["a.html", "--threshold", "nan"],
-                                  ["a.html", "--threshold", "x"]])
+                                  ["a.html", "--threshold", "x"],
+                                  ["a.html", "--max-bytes", "0"],
+                                  ["a.html", "--max-bytes", "1.5"]])
 def test_usage_errors(run, argv):
     with pytest.raises(SystemExit) as exc:
         run(*argv)
@@ -196,13 +201,13 @@ def test_options_reach_extractor(run, tmp_path):
     code, out, _ = run("a.html", "--output", "markdown", "--encoding", "cp1252",
                        "--base-url", "https://example.com/", "--mode", "base",
                        "--device", "cpu", "--drop-title", "--dedup",
-                       "--threshold", "0.3")
+                       "--threshold", "0.3", "--max-bytes", "100")
     ex = FakeExtractor.last
     assert (code, out) == (0, "café\n".encode())
     assert (ex.mode, ex.device) == ("base", "cpu")
     assert ex.calls == [{"output": "markdown", "encoding": "cp1252",
                          "base_url": "https://example.com/", "drop_title": True,
-                         "dedup": True, "threshold": 0.3}]
+                         "dedup": True, "threshold": 0.3, "max_bytes": 100}]
 
 
 def test_title_kept_by_default(run, tmp_path):
@@ -211,6 +216,24 @@ def test_title_kept_by_default(run, tmp_path):
     assert FakeExtractor.last.calls[0]["drop_title"] is False
     assert FakeExtractor.last.calls[0]["dedup"] is False
     assert FakeExtractor.last.calls[0]["threshold"] == 0.5
+    assert FakeExtractor.last.calls[0]["max_bytes"] is None
+
+
+def test_max_bytes_single_input(run, tmp_path):
+    _files(tmp_path, **{"big.html": "x" * 11})
+    code, out, err = run("big.html", "--max-bytes", "10")
+    assert (code, out) == (1, b"")
+    assert err == "htmlsift: big.html: page is 11 bytes, over max_bytes=10\n"
+
+
+def test_max_bytes_fails_only_large_pages(run, tmp_path):
+    _files(tmp_path, **{"a.html": "small", "b.html": "x" * 11, "c.html": "also"})
+    code, out, _ = run("*.html", "--max-bytes", "10")
+    assert code == 1
+    assert _records(out) == [{"path": "a.html", "content": "small"},
+                             {"path": "b.html",
+                              "error": "page is 11 bytes, over max_bytes=10"},
+                             {"path": "c.html", "content": "also"}]
 
 
 def test_utf8_output_not_escaped(run, tmp_path):
