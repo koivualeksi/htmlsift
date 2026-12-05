@@ -150,7 +150,7 @@ deterministic runs.
 - **Off-policy pages with nothing to retrain on.** Zero-shot on benchmarks labelled under
   other policies, `mini` is about level with the best heuristic. The clear lead is on WMB's
   policy, or on one you train it on.
-- **Tight memory.** `mini` holds ~400 MB once loaded, where the heuristic extractors take a
+- **Tight memory.** `mini` holds ~275 MB between pages, where the heuristic extractors take a
   few tens of MB, and a very large page can exhaust a 1–2 GB machine (see Memory below).
 - **Raw speed above all.** `mini` runs at heuristic speed; resiliparse is an order of
   magnitude faster, at markedly lower accuracy.
@@ -181,8 +181,14 @@ from cache only.
 - **Release:** each page's inference memory is freed when it finishes, and on Linux
   (glibc) the heap is handed back to the system after large pages, so one large page
   doesn't leave a long-running worker big.
-- **Small machines:** page size has no built-in limit, so a very large page can exhaust
-  RAM on a 1–2 GB machine. Cap the input size before calling `extract()`.
+- **Small machines:** page size has no limit by default, so a very large page can exhaust
+  RAM on a 1–2 GB machine. Set `max_bytes=` (CLI `--max-bytes N`) to reject larger pages
+  before they are parsed: they raise `PageTooLarge`, a `ValueError`, and are never
+  truncated. `bytes` input is measured as given, `str` as UTF-8.
+
+  ```python
+  ex.extract(html, max_bytes=2_000_000)
+  ```
 
 ## Usage
 
@@ -344,6 +350,7 @@ work the same in every shell; directories are not walked.
 | `--drop-title` | leave out the leading page title, as `drop_title=True` |
 | `--dedup` | leave out repeated lines, as `dedup=True` |
 | `--threshold T` | keep lines scored above `T`, as `threshold=` (default 0.5) |
+| `--max-bytes N` | fail a page over `N` bytes, as `max_bytes=` (default no limit) |
 | `--jsonl` | always print JSON records |
 
 Files are read as bytes, so the charset is detected as described above. Output is utf-8.
