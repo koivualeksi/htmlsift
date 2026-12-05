@@ -78,7 +78,7 @@ Heuristics are single deterministic runs.
 - **Off-policy pages with nothing to retrain on.** Zero-shot on benchmarks labelled under
   other policies, `mini` is about level with the best heuristic. The clear lead is on WMB's
   policy, or on one you train it on.
-- **Tight memory.** `mini` holds ~400 MB once loaded, where the heuristic extractors take a
+- **Tight memory.** `mini` holds ~275 MB between pages, where the heuristic extractors take a
   few tens of MB, and a very large page can exhaust a 1–2 GB machine.
 - **Raw speed above all.** `mini` runs at heuristic speed; resiliparse is an order of
   magnitude faster, at markedly lower accuracy.
@@ -101,10 +101,12 @@ cache only.
 
 ### Memory (`mini`)
 
-~400 MB once loaded. Memory grows with page length (about 12 KB per rendered line for
+About 235 MB once loaded and around 275 MB between pages on Linux; each page's memory is
+freed when it finishes. Memory grows with page length (about 12 KB per rendered line for
 inference, plus parsing): a typical page adds about 5 MB, a 5 MB page with 16,000 rendered
-lines up to ~280 MB, so a very large page can exhaust RAM on a 1–2 GB machine. Cap the
-input size before calling `extract()`.
+lines up to ~280 MB, so a very large page can exhaust RAM on a 1–2 GB machine. Set
+`max_bytes=` (CLI `--max-bytes N`) to reject larger pages before they are parsed; they
+raise `PageTooLarge`, a `ValueError`, and are never truncated.
 
 ## Usage
 
@@ -195,7 +197,7 @@ htmlsift --version                                  # htmlsift, Python and backe
 ```
 
 Flags: `--output`, `--mode`, `--device`, `--base-url`, `--encoding`, `--drop-title`,
-`--dedup`, `--threshold`, `--jsonl` (records
+`--dedup`, `--threshold`, `--max-bytes`, `--jsonl` (records
 even for a single file). Failed files become `{"path", "error"}` records and the exit code
 is 1. Output is utf-8.
 

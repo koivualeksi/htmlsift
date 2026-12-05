@@ -6,6 +6,13 @@ All notable changes to htmlsift are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `max_bytes=` on `Extractor.extract()` and `extract()`, and `--max-bytes N` on the CLI:
+  a page over the limit raises `PageTooLarge` (a `ValueError`, exported from `htmlsift`)
+  before it is parsed, so one very large page cannot exhaust memory on a small machine.
+  `bytes` input is measured as given, `str` as UTF-8. The page is never truncated. In the
+  CLI the page fails like any other input. Off by default.
+
 ### Changed
 - `mini` memory between pages. onnxruntime no longer keeps a memory arena, so each page's
   memory is freed after it runs instead of held at its peak; this replaces the arena
