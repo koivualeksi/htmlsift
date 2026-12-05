@@ -65,8 +65,9 @@ def load_model(mode="mini", bundle_dir=None, threads=None, device=None):
     manifest = Manifest.from_file(paths["manifest"])
     tok = FastTokenizer.from_file(paths["tokenizer"])
     if mode == "mini":
-        from .core.onnx_infer import load_mini
+        from .core.onnx_infer import load_mini, trim_heap
         infer_fn = load_mini(paths["table"], paths["head"], threads)
+        trim_heap()
     else:
         from .core.torch_infer import load_base
         infer_fn = load_base(paths["config"], paths["weights"], manifest.hidden,
