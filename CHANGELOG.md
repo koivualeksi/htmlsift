@@ -21,6 +21,11 @@ All notable changes to htmlsift are documented here. The format follows
   blocks. On Linux, memory after load drops from about 390 to 235 MB and between pages
   from about 405 to 275 MB; on Windows, between pages from about 280 to 260 MB. Output
   and speed are unchanged.
+- `output="text"` no longer writes tables as markdown. A table row is now its non-empty
+  cells joined by two spaces (`Downloads  1,240`), with no pipes, no `| --- |` separator
+  row and no empty cells. A literal `|` in a cell is kept. Pipes and dashes counted as
+  non-alphabetic words in quality filters such as Gopher's. `html` and `markdown` output,
+  the model input and the predictions are unchanged.
 
 ## [0.3.1] - 2026-11-26
 

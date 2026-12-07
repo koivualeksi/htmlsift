@@ -302,7 +302,7 @@ scores hold for 0.5 alone. It applies to `text`, `html` and `markdown`, and to t
 
 | `output` | what you get |
 |---|---|
-| `text` (default) | selected content as plain text: no heading, emphasis, code, quote, rule or fence markers; list bullets, ordered-list numbers and table rows (`\| a \| b \|`) stay |
+| `text` (default) | selected content as plain text: no heading, emphasis, code, quote, rule or fence markers; list bullets and ordered-list numbers stay; a table row is its non-empty cells joined by two spaces (`a  b`) |
 | `html` | selected DOM, with structure / links / images kept |
 | `markdown` | clean markdown, links and images preserved |
 
