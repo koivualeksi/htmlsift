@@ -278,12 +278,14 @@ ex.extract(html, dedup=True)
 ```
 
 Each selected line of 100 or more characters that repeats an earlier selected line is
-dropped. Lines are compared as letters and digits only: case, punctuation and heading
-or list markers are ignored. Shorter lines
-(headings, captions, "Read more") are always kept, and so are the lines of a `<pre>`,
-where repeats are usually real. A line counts as a first copy only if it is selected. It
-applies to `text`, `html` and `markdown`; `with_blocks=True` is unchanged. It is off by
-default.
+dropped, and so is a selected line of any length that repeats the selected line just
+before it (a heading repeated as a caption, mobile and desktop copies of a label). Lines
+are compared as letters and digits only: case, punctuation and heading or list markers
+are ignored, and lines with neither are passed over. Shorter repeats that are not next to
+each other ("Read more") are kept. The lines of a `<pre>` are always kept, where repeats
+are usually real, and a table row is never dropped for repeating the row before it. A
+line counts as a first copy only if it is selected. It applies to `text`, `html` and
+`markdown`; `with_blocks=True` is unchanged. It is off by default.
 
 ### Threshold
 

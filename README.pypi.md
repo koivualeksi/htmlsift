@@ -146,8 +146,8 @@ Leave out the page title that starts the content, as pretraining text pipelines 
 ex.extract(html, drop_title=True)
 ```
 
-Leave out repeated lines of 100 or more characters, keeping the first copy (off by default),
-and move the keep/drop cut-off from its benchmarked default of 0.5:
+Leave out repeated lines of 100 or more characters, and lines that repeat the line just
+before them, keeping the first copy (off by default), and move the keep/drop cut-off from its benchmarked default of 0.5:
 
 ```python
 ex.extract(html, dedup=True)

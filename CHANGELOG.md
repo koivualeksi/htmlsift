@@ -26,6 +26,11 @@ All notable changes to htmlsift are documented here. The format follows
   row and no empty cells. A literal `|` in a cell is kept. Pipes and dashes counted as
   non-alphabetic words in quality filters such as Gopher's. `html` and `markdown` output,
   the model input and the predictions are unchanged.
+- `dedup=True` also leaves out a selected line of any length that repeats the selected
+  line just before it (`A`, `A` -> `A`), compared as before. Lines with no letters or
+  digits are passed over, so a rule or separator between two copies does not keep both.
+  `<pre>` lines stay untouched and end a run; data-table rows are never dropped for
+  repeating the line before them. Short repeats that are not adjacent are still kept.
 
 ## [0.3.1] - 2026-11-26
 
