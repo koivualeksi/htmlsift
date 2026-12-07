@@ -1,5 +1,6 @@
 """The mini forward: embedding distinct ids once must pool to exactly what embedding every
-token did, sessions run without the arena, and only big pages trim the heap. The
+token did, the .npy table matches the dequantized rows, the chunked split head matches one
+unchunked pass, sessions run without the arena, and only big pages trim the heap. The
 real-model check needs a local bundle (HTMLSIFT_BUNDLE)."""
 import os
 from pathlib import Path
@@ -8,7 +9,15 @@ import numpy as np
 import pytest
 
 from htmlsift.core import onnx_infer
-from htmlsift.core.onnx_infer import TRIM_BLOCKS, load_mini, pool, trim_heap
+from htmlsift.core.onnx_infer import (
+    CHUNK,
+    TRIM_BLOCKS,
+    _npy_table,
+    _split_head,
+    load_mini,
+    pool,
+    trim_heap,
+)
 
 DATA = Path(__file__).parent / "data"
 BUNDLE = os.environ.get("HTMLSIFT_BUNDLE")
@@ -123,26 +132,137 @@ def test_trim_heap_on_this_platform():
     trim_heap()
 
 
-@pytest.mark.skipif(not BUNDLE, reason="set HTMLSIFT_BUNDLE to a local mini bundle dir")
-def test_real_model_matches_full_table():
+def test_npy_table_matches_dequantized_rows(monkeypatch, tmp_path):
+    rng = np.random.default_rng(3)
+    q = rng.integers(-128, 128, size=(50, 4), dtype=np.int8)
+    scale = rng.random((50, 1), dtype=np.float32)
+    np.save(tmp_path / "q.npy", q)
+    np.save(tmp_path / "s.npy", scale)
+    modes = []
+    real_load = np.load
+
+    def spy_load(path, mmap_mode=None):
+        modes.append(mmap_mode)
+        return real_load(path, mmap_mode=mmap_mode)
+    monkeypatch.setattr(onnx_infer.np, "load", spy_load)
+    ids = np.array([7, 0, 49, 7], dtype=np.int64)
+    emb = _npy_table(tmp_path / "q.npy", tmp_path / "s.npy")(ids)
+    assert modes == ["r", "r"]
+    assert emb.dtype == np.float32 and emb.shape == (4, 4)
+    np.testing.assert_array_equal(emb, q[ids].astype(np.float32) * scale[ids])
+
+
+class _Input:
+    def __init__(self, name, shape):
+        self.name, self.shape = name, shape
+
+
+class _FakeGRU:
+    """A stateful one-direction head: a small nonlinear recurrence over the chunk's blocks,
+    in time order for fwd and reversed for bwd, carrying h_in -> h_out like the split
+    graphs. bwd outputs logits in time order and h_out at the chunk's first block."""
+    HID = 3
+
+    def __init__(self, path, sess_options=None, *a, **k):
+        self.bwd = "bwd" in str(path)
+        _FakeSession.opts.append(sess_options)
+
+    def get_inputs(self):
+        return [_Input("x", [1, "c", 2]), _Input("h_in", [1, 1, self.HID])]
+
+    def run(self, names, feed, run_options=None):
+        assert names == ["logits", "h_out"]
+        x, h = feed["x"][0], feed["h_in"][0, 0].copy()
+        out = np.zeros(len(x), dtype=np.float32)
+        w = np.arange(1, self.HID + 1, dtype=np.float32) / self.HID
+        for t in (reversed(range(len(x))) if self.bwd else range(len(x))):
+            h = np.tanh(0.5 * h + x[t].sum() * w).astype(np.float32)
+            out[t] = h.sum() + (0.25 if self.bwd else 0.0)
+        return [out[None], h[None, None]]
+
+
+def _fake_session(path, sess_options=None, *a, **k):
+    cls = _FakeGRU if ("fwd" in path or "bwd" in path) else _FakeSession
+    return cls(path, sess_options)
+
+
+@pytest.mark.parametrize("n", [0, 1, 7, 14, 20])
+@pytest.mark.parametrize("chunk", [1, 3, 7])
+def test_split_head_chunks_match_one_pass(monkeypatch, n, chunk):
+    x = np.random.default_rng(4).standard_normal((n, 2)).astype(np.float32)
+    head = _split_head(_FakeGRU("fwd"), _FakeGRU("bwd"))
+    monkeypatch.setattr(onnx_infer, "CHUNK", max(n, 1))
+    ref = head(x)
+    monkeypatch.setattr(onnx_infer, "CHUNK", chunk)
+    np.testing.assert_allclose(head(x), ref, rtol=1e-6, atol=1e-6)
+    assert ref.shape == (n,) and ref.dtype == np.float32
+
+
+def test_split_head_carries_state(monkeypatch):
+    """Restarting the state at a chunk edge changes the logits, so the parity test above
+    would catch a dropped carry."""
+    x = np.ones((6, 2), dtype=np.float32)
+    head = _split_head(_FakeGRU("fwd"), _FakeGRU("bwd"))
+    monkeypatch.setattr(onnx_infer, "CHUNK", 6)
+    one = head(x)
+    fresh = np.concatenate([head(x[:3]), head(x[3:])])
+    assert not np.allclose(one, fresh)
+
+
+def test_load_mini_npy_and_split_head(monkeypatch, tmp_path, trims):
+    monkeypatch.setattr(onnx_infer.ort, "InferenceSession", _fake_session)
+    _FakeSession.opts, _FakeSession.runs = [], []
+    np.save(tmp_path / "q.npy", np.ones((10, 4), dtype=np.int8))
+    np.save(tmp_path / "s.npy", np.full((10, 1), 0.5, dtype=np.float32))
+    infer = load_mini((tmp_path / "q.npy", tmp_path / "s.npy"),
+                      (tmp_path / "head-fwd.onnx", tmp_path / "head-bwd.onnx"))
+    probs = infer(_page([1, 2, 3], TRIM_BLOCKS + 1))
+    assert probs.shape == (TRIM_BLOCKS + 1,) and probs.dtype == np.float32
+    assert len(_FakeSession.opts) == 2 and _FakeSession.runs == []      # no table session
+    for opts in _FakeSession.opts:
+        assert opts.enable_cpu_mem_arena is False and opts.enable_mem_pattern is False
+    assert len(trims) == 1
+
+
+def _reference_probs(page):
+    """Probs straight from the bundle files: every token embedded (no dedup), a plain
+    per-block mean, and the head over the whole page in one call."""
     import onnxruntime as ort
 
+    from htmlsift._artifacts import HEAD, HEAD_BWD, HEAD_FWD, TABLE, TABLE_Q, TABLE_SCALE
+
+    def session(fn):
+        return ort.InferenceSession(str(Path(BUNDLE) / fn), providers=["CPUExecutionProvider"])
+    if (Path(BUNDLE) / TABLE_Q).exists():
+        q, scale = np.load(Path(BUNDLE) / TABLE_Q), np.load(Path(BUNDLE) / TABLE_SCALE)
+        emb = q[page["ids"]].astype(np.float32) * scale[page["ids"]]
+    else:
+        emb = session(TABLE).run(["out"], {"ids": page["ids"]})[0]
+    x = np.concatenate([_full_pool(emb, page["members"]), page["feats"]], 1)[None]
+    if (Path(BUNDLE) / HEAD_FWD).exists():
+        h0 = np.zeros((1, 1, session(HEAD_FWD).get_inputs()[1].shape[2]), dtype=np.float32)
+        logits = sum(session(fn).run(["logits"], {"x": x, "h_in": h0})[0][0]
+                     for fn in (HEAD_FWD, HEAD_BWD))
+    else:
+        logits = session(HEAD).run(["logits"], {"x": x})[0][0]
+    return (1.0 / (1.0 + np.exp(-logits))).astype(np.float32)
+
+
+@pytest.mark.skipif(not BUNDLE, reason="set HTMLSIFT_BUNDLE to a local mini bundle dir")
+@pytest.mark.parametrize("chunk", [CHUNK, 4])
+def test_real_model_matches_full_table(monkeypatch, chunk):
     from htmlsift import Extractor
-    from htmlsift._artifacts import HEAD, TABLE
     from htmlsift.core.prep_page import prep_page
     from htmlsift.core.render import parse, render_tree
 
+    monkeypatch.setattr(onnx_infer, "CHUNK", chunk)
     ex = Extractor(bundle_dir=BUNDLE)
     html = (DATA / "sample.html").read_text(encoding="utf-8")
     blocks, probs = ex.extract(html, with_blocks=True)
+    assert chunk == CHUNK or len(blocks) > 3 * chunk          # the small chunk really splits
     lines, src = render_tree(parse(html))
     m = ex.model
     page = prep_page(m.tok, blocks, m.window, cap=m.cap, feats=m.features(lines, src))
-    table = ort.InferenceSession(str(Path(BUNDLE) / TABLE), providers=["CPUExecutionProvider"])
-    head = ort.InferenceSession(str(Path(BUNDLE) / HEAD), providers=["CPUExecutionProvider"])
-    emb = table.run(["out"], {"ids": page["ids"]})[0]
-    x = np.concatenate([_full_pool(emb, page["members"]), page["feats"]], 1)
-    logits = head.run(["logits"], {"x": x[None]})[0][0]
-    ref = (1.0 / (1.0 + np.exp(-logits))).astype(np.float32)
+    ref = _reference_probs(page)
     np.testing.assert_allclose(probs, ref, atol=1e-5)
     assert ((probs > 0.5) == (ref > 0.5)).all()
