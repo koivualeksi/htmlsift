@@ -6,6 +6,8 @@ All notable changes to htmlsift are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
 ### Added
 - `max_bytes=` on `Extractor.extract()` and `extract()`, and `--max-bytes N` on the CLI:
   a page over the limit raises `PageTooLarge` (a `ValueError`, exported from `htmlsift`)
@@ -14,6 +16,11 @@ All notable changes to htmlsift are documented here. The format follows
   CLI the page fails like any other input. Off by default.
 
 ### Changed
+- New `neutral` models for both `mini` and `base`, replacing the WebMainBench-trained
+  weights. Trained on a multilingual multi-type corpus (articles, listings, products,
+  services, forums, other) with soft-label distillation for `mini`, so both models are
+  zero-shot on WebMainBench, WCXB, and DAnIEL. Release pin moves to the 0.4.0 Hub commit
+  (pending bundle push).
 - `mini` memory between pages. onnxruntime no longer keeps a memory arena, so each page's
   memory is freed after it runs instead of held at its peak; this replaces the arena
   shrink for pages estimated above 100 MB. On Linux (glibc), freed heap memory is also
@@ -226,7 +233,8 @@ Documentation and packaging metadata only — no code or model changes since 0.1
   warning on CPU fallback.
 - Model bundles fetched from the Hugging Face Hub, pinned to a fixed commit revision.
 
-[Unreleased]: https://github.com/koivualeksi/htmlsift/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/koivualeksi/htmlsift/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/koivualeksi/htmlsift/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/koivualeksi/htmlsift/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/koivualeksi/htmlsift/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/koivualeksi/htmlsift/compare/v0.2.0...v0.2.1
