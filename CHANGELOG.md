@@ -19,8 +19,8 @@ All notable changes to htmlsift are documented here. The format follows
 - New `neutral` models for both `mini` and `base`, replacing the WebMainBench-trained
   weights. Trained on a multilingual multi-type corpus (articles, listings, products,
   services, forums, other) with soft-label distillation for `mini`, so both models are
-  zero-shot on WebMainBench, WCXB, and DAnIEL. Release pin moves to the 0.4.0 Hub commit
-  (pending bundle push).
+  zero-shot on WebMainBench, WCXB, and DAnIEL. The release pin moves to Hub commit
+  `954f6d0`.
 - `mini` memory between pages. onnxruntime no longer keeps a memory arena, so each page's
   memory is freed after it runs instead of held at its peak; this replaces the arena
   shrink for pages estimated above 100 MB. On Linux (glibc), freed heap memory is also

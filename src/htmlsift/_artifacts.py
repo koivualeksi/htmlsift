@@ -13,7 +13,7 @@ from huggingface_hub import hf_hub_download
 from huggingface_hub.utils import EntryNotFoundError
 
 REPO = "koivualeksi/htmlsift-release"
-REVISION = "a86f08a9ee595b89a54c144f225672e1cf5f9c4c"   # release commit with both mini/
+REVISION = "954f6d0fb90066c296236df39327946708f2f12b"   # release commit with both mini/
                          # and base/ bundles. Pin per release so a version fetches byte-
                          # identical files; None (dev only) would track the default branch.
 
@@ -38,7 +38,7 @@ MINI_FILES_ONNX = {"table": TABLE, "head": HEAD, "tokenizer": TOKENIZER,
 
 # Each mode's bundle as {logical name -> filename}. Remote layout is <mode>/<filename>.
 BUNDLE_FILES = {
-    "mini": MINI_FILES_ONNX,
+    "mini": MINI_FILES_NPY,
     "base": {"config": "config.json", "weights": "weights.pt",
              "tokenizer": TOKENIZER, "manifest": MANIFEST},
 }
