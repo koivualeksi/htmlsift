@@ -101,10 +101,10 @@ cache only.
 
 ### Memory (`mini`)
 
-About 235 MB once loaded and around 275 MB between pages on Linux; each page's memory is
-freed when it finishes. Memory grows with page length (about 12 KB per rendered line for
-inference, plus parsing): a typical page adds about 5 MB, a 5 MB page with 16,000 rendered
-lines up to ~280 MB, so a very large page can exhaust RAM on a 1–2 GB machine. Set
+About 200 MB once loaded and around 275 MB between pages on Linux; each page's memory is
+freed when it finishes. Memory grows with page length (about 1 KB per rendered line for
+inference, plus parsing): a typical page adds a few MB, inference on a 90,000-line page
+about 230 MB, so a very large page can exhaust RAM on a 1–2 GB machine. Set
 `max_bytes=` (CLI `--max-bytes N`) to reject larger pages before they are parsed; they
 raise `PageTooLarge`, a `ValueError`, and are never truncated.
 
