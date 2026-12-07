@@ -167,7 +167,8 @@ def main(argv=None):
                     help="leave out a leading line that matches the page's <title> or "
                          "og:title")
     ex.add_argument("--dedup", action="store_true",
-                    help="leave out repeats of a kept line of 100 or more characters")
+                    help="leave out repeats of a kept line of 100 or more characters, and a "
+                         "kept line that repeats the one just before it")
     ex.add_argument("--threshold", type=float, default=THRESHOLD,
                     help="keep lines with probability above this, 0 to 1 (default 0.5); "
                          "lower keeps more")

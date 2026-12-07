@@ -95,17 +95,32 @@ def _drop_title(root, blocks, block_src, probs, threshold=THRESHOLD):
     return probs
 
 
+def _is_row(pieces):
+    """True if the line is a data-table row."""
+    return any(p[1] == "whole" and p[0].tag == "tr" for p in pieces)
+
+
 def _dedup(blocks, block_pieces, probs, threshold=THRESHOLD):
-    """probs with each selected line that repeats an earlier selected one (compared after
-    norm(), DEDUP_CHARS or more) deselected; lines in a pre are left alone."""
-    probs, seen = probs.copy(), set()
+    """probs with repeats deselected, lines compared after norm(): a selected line that
+    repeats an earlier selected one of DEDUP_CHARS or more, or the selected line with text
+    just before it. Lines with no letters or digits are passed over. Lines in a pre are
+    left alone and end a run; a data-table row is never dropped as a repeat of the line
+    before it, and no line as a repeat of a row."""
+    probs, seen, prev = probs.copy(), set(), None
     for k in np.flatnonzero(probs > threshold):
-        key = norm(blocks[k])
-        if len(key) < DEDUP_CHARS or any(p[1] == "pre" for p in block_pieces[k]):
+        pieces = block_pieces[k]
+        if any(p[1] == "pre" for p in pieces):
+            prev = None
             continue
-        if key in seen:
+        key = norm(blocks[k])
+        if not key:
+            continue
+        row = _is_row(pieces)
+        if (key == prev and not row) or (len(key) >= DEDUP_CHARS and key in seen):
             probs[k] = 0.0
-        seen.add(key)
+        if len(key) >= DEDUP_CHARS:
+            seen.add(key)
+        prev = None if row else key
     return probs
 
 
@@ -134,8 +149,8 @@ class Extractor:
         bytes are decoded by BOM, then encoding= (e.g. an HTTP or WARC charset), then the
         page's <meta> declaration, then utf-8 / cp1252. encoding= with str raises TypeError.
         output="text" joins the selected lines as plain text: no heading, emphasis, code,
-        quote, rule or fence markers; list bullets, ordered numbers and markdown table
-        rows stay.
+        quote, rule or fence markers; list bullets and ordered numbers stay, and a table
+        row is its non-empty cells joined by two spaces.
         output="html" prunes the DOM to the text of the selected lines (structure,
         links, images kept; a code block stays whole when any of its lines is selected) and
         serializes; output="markdown" renders that pruned DOM. Both drop scripts, styles,
@@ -147,8 +162,10 @@ class Extractor:
         drop_title=True leaves out the first selected line when it is an h1-h6 or p that
         matches the page's <title> or og:title, in every output (not with_blocks).
         dedup=True leaves out each selected line of 100 or more characters that repeats an
-        earlier selected line (case, punctuation and markers ignored), keeping the first
-        copy, in every output (not with_blocks). Lines in a <pre> are never deduped.
+        earlier selected line, and each selected line of any length that repeats the
+        selected line just before it (case, punctuation and markers ignored), keeping the
+        first copy, in every output (not with_blocks). Lines in a <pre> are never deduped,
+        and table rows never as a repeat of the line before.
         threshold= keeps the lines whose probability is above it, 0 to 1: lower keeps more,
         higher keeps less. Only the default 0.5 is benchmarked; with_blocks ignores it.
         max_bytes= raises PageTooLarge (a ValueError) for a page over that many bytes --

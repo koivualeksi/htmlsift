@@ -146,8 +146,8 @@ Leave out the page title that starts the content, as pretraining text pipelines 
 ex.extract(html, drop_title=True)
 ```
 
-Leave out repeated lines of 100 or more characters, keeping the first copy (off by default),
-and move the keep/drop cut-off from its benchmarked default of 0.5:
+Leave out repeated lines of 100 or more characters, and lines that repeat the line just
+before them, keeping the first copy (off by default), and move the keep/drop cut-off from its benchmarked default of 0.5:
 
 ```python
 ex.extract(html, dedup=True)
@@ -167,7 +167,7 @@ ex = Extractor("base", device="cuda")  # require the GPU
 
 | `output` | what you get |
 |---|---|
-| `text` (default) | selected content as plain text: no heading, emphasis, code, quote, rule or fence markers; list bullets, ordered-list numbers and table rows (`\| a \| b \|`) stay |
+| `text` (default) | selected content as plain text: no heading, emphasis, code, quote, rule or fence markers; list bullets and ordered-list numbers stay; a table row is its non-empty cells joined by two spaces (`a  b`) |
 | `html` | selected DOM, with structure / links / images kept |
 | `markdown` | clean markdown, links and images preserved |
 
