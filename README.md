@@ -173,11 +173,12 @@ from cache only.
 
 ### Memory (`mini`)
 
-- **Fixed:** once the model is loaded, the Python process takes about 235 MB on Linux
-  and stays around 275 MB between pages.
-- **Per page:** memory grows with the page: parsing and rendering, plus about 12 KB per
+- **Fixed:** once the model is loaded, the Python process takes about 200 MB on Linux
+  and stays around 275 MB between pages. About 35 MB of that is the embedding table,
+  memory-mapped from the model file, so processes running `mini` share it.
+- **Per page:** memory grows with the page: parsing and rendering, plus about 1 KB per
   rendered line and 1 KB per distinct token for inference. A typical page (100–200 KB of
-  HTML) adds about 5 MB; a 5 MB page with 16,000 rendered lines adds up to ~280 MB.
+  HTML) adds a few MB; inference on a 90,000-line page adds about 230 MB.
 - **Release:** each page's inference memory is freed when it finishes, and on Linux
   (glibc) the heap is handed back to the system after large pages, so one large page
   doesn't leave a long-running worker big.

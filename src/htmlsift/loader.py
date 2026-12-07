@@ -66,7 +66,12 @@ def load_model(mode="mini", bundle_dir=None, threads=None, device=None):
     tok = FastTokenizer.from_file(paths["tokenizer"])
     if mode == "mini":
         from .core.onnx_infer import load_mini, trim_heap
-        infer_fn = load_mini(paths["table"], paths["head"], threads)
+        if "table_q" in paths:                     # 0.4.0+ bundle: .npy table, split head
+            table = (paths["table_q"], paths["table_scale"])
+            head = (paths["head_fwd"], paths["head_bwd"])
+        else:
+            table, head = paths["table"], paths["head"]
+        infer_fn = load_mini(table, head, threads)
         trim_heap()
     else:
         from .core.torch_infer import load_base

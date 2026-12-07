@@ -21,6 +21,14 @@ All notable changes to htmlsift are documented here. The format follows
   blocks. On Linux, memory after load drops from about 390 to 235 MB and between pages
   from about 405 to 275 MB; on Windows, between pages from about 280 to 260 MB. Output
   and speed are unchanged.
+- `mini` memory on long pages, with a new model bundle format. The embedding table ships
+  as two `.npy` arrays that are memory-mapped instead of loaded onto the heap, and the
+  BiGRU head ships as its forward and backward halves, run over a page 2,048 lines at a
+  time with the state carried across, so the result is exact. Output is unchanged. On
+  Linux, memory after load drops by about 35 MB (the table is read from the model file
+  and shared between processes), and inference on a 90,000-line page adds about 230 MB
+  instead of 1.1 GB. The download stays ~43 MB. A local `bundle_dir` in the earlier
+  format still loads.
 - `output="text"` no longer writes tables as markdown. A table row is now its non-empty
   cells joined by two spaces (`Downloads  1,240`), with no pipes, no `| --- |` separator
   row and no empty cells. A literal `|` in a cell is kept. Pipes and dashes counted as
