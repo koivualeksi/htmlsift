@@ -6,20 +6,32 @@
 [![HF model](https://img.shields.io/badge/%F0%9F%A4%97%20model-htmlsift--release-yellow)](https://huggingface.co/koivualeksi/htmlsift-release)
 [![HF Space](https://img.shields.io/badge/%F0%9F%A4%97%20Space-try%20it-blue)](https://huggingface.co/spaces/koivualeksi/htmlsift)
 
-### Main content is a policy
+### Annotation is a policy.
 
-Main-content extraction and boilerplate removal for web pages: raw HTML in, clean text, HTML
-or markdown out, with nav, ads, cookie banners and footers stripped. For RAG and LLM data
-pipelines, scraping and archiving.
+Main-content extraction and boilerplate removal for web pages: raw HTML in, clean text, HTML or
+markdown out, with nav, ads, cookie banners and footers stripped. Built for LLM pretraining
+pipelines, RAG, scraping and archiving.
 
-What counts as main content depends on who is asking. Heuristic extractors such as
-trafilatura and readability hard-code one answer in rules; htmlsift learns it from labelled
-pages. It ships trained on [WebMainBench](https://github.com/opendatalab/WebMainBench) (WMB),
-and a few dozen pages labelled your way retrain it to yours.
+The default **`mini`** model is a 43 MB int8 ONNX line classifier running on CPU at ~30 pages/s
+with no PyTorch dependency (Apache-2.0). Compared against `trafilatura` out of the box:
 
-Try it in the browser: https://huggingface.co/spaces/koivualeksi/htmlsift
+- **Pretraining yield (30,000 fresh Common Crawl pages, FineWeb stack):** **+21.9%** retained
+  tokens (8k-capped), **+9.7%** DCLM-passing tokens, **+13.4%** FineWeb-Edu ≥ 3 tokens, at
+  **28% lower median latency**. All token gains hold after MinHash deduplication, with 3x fewer
+  near-duplicates dropped (0.59% vs 2.03%).
+- **Zero-shot accuracy across public benchmarks:** **+20.6 ROUGE-5** on WebMainBench (7,809
+  pages), **+3.5 F1** on WCXB Test (**+6.2** on Dev), and **+3.2 ROUGE-L** on DAnIEL (5
+  languages).
+- **Retrainable to your own policy:** Public benchmarks disagree on boundary cases (titles,
+  comments, sidebars, product specs). Because htmlsift learns the keep/drop decision from
+  labelled pages instead of hard-coding rules, 25–100 labelled pages shift it to match your
+  pipeline.
 
-Apache-2.0. Full documentation, diagrams, and benchmarks:
+Compare `htmlsift mini` side-by-side against `trafilatura`, `readability`, and `resiliparse` on
+pre-selected pages or paste your own HTML in the browser:
+https://huggingface.co/spaces/koivualeksi/htmlsift
+
+Full documentation, diagrams, and per-benchmark breakdowns:
 https://github.com/koivualeksi/htmlsift
 
 ## Quick start
@@ -30,162 +42,181 @@ pip install htmlsift
 
 ```python
 import htmlsift
+
 text = htmlsift.extract(html)                    # main content as plain text
 md = htmlsift.extract(html, output="markdown")   # or output="html"
+
+# FineWeb / datatrove preset (drops repeated blocks and leading page title)
+text = htmlsift.extract(html, dedup=True, drop_title=True)
 ```
 
-## Retrain it on your own labels
+Two multilingual models ship, both trained on a benchmark-neutral web corpus so every public
+benchmark below is zero-shot:
 
-Out of the box on WCXB articles, the shipped `mini` scores 0.918, below trafilatura's 0.937.
-Continue training it on 50 labelled articles and it edges past every heuristic
-(0.940 ± 0.002); from 100 the lead is clear (0.944 ± 0.003), and all 513 reach 0.956
-(257 WCXB test articles, word-F1, 3-seed mean ± std). Training pages come from other sites
-than the test pages, and the 155 test articles from sites with no training page score the
-same or higher. The curve is measured on articles only; page types with more
-varied layouts, such as product or listing pages, are untested and may need more labelled
-pages. Recipes and the `base` results are in the
-[research repo](https://github.com/koivualeksi/htmlsift-research).
+- **`mini`** (default): int8 ONNX for CPU (~43 MB download, ~30 pages/s on one thread, no
+  PyTorch dependency). `pip install htmlsift`
+- **`base`**: 311M 10-layer encoder for GPU or higher-accuracy CPU runs (~1 GB download).
+  `pip install htmlsift[full]`
 
-## Results
+Training scripts and evaluation harnesses live in
+[htmlsift-research](https://github.com/koivualeksi/htmlsift-research).
 
-| model | desc | WMB test F1 | CPU (pages/s) | GPU (pages/s) | install |
-|---|---|---|---|---|---|
-| `base` | 311M, 10 layers | **0.9288** | — | 24.6 | `htmlsift[full]` |
-| `mini` | int8 rank-128 embedding table | 0.9114 | **30.4** | — | `htmlsift` |
+## Pretraining pipeline yield (FineWeb / `datatrove`)
 
-F1 = the shipped model through this package; WMB test = 544 pages (one of the 545 has no gold
-reference). CPU = one thread in a 2 vCPU / 4 GB Docker container (Intel i7-6820HQ); GPU =
-RTX 4090. On WMB (in-domain), `mini` scores ~16 F1 points above trafilatura, which takes 1.3x
-mini's median time per page in the same container (44.0 vs 32.9 ms).
+Across **30,000 random eligible pages** from 20 fresh `CC-MAIN-2026-43` Common Crawl WARCs
+(1,500 pages/WARC), comparing `htmlsift mini` (`output="text", dedup=True, drop_title=True`)
+against `datatrove`'s `Trafilatura(favour_precision=True)` through the full FineWeb filter stack
+(`LanguageFilter` -> `GopherRepetition` -> `GopherQuality` -> `C4` -> `FineWebQuality`) plus
+DCLM and FineWeb-Edu scoring (GPT-2 tokens; 95% CIs from 5,000 WARC-clustered bootstrap
+replicates):
 
-### Cross-benchmark accuracy (zero-shot)
+| metric (per 1,000 pages) | `htmlsift mini` (0.4.0) | `trafilatura` | rel Δ [95% CI] |
+|---|---:|---:|---|
+| Kept docs | 140.5 | 145.8 | -3.7% [-5.5%, -1.8%] |
+| Retained tokens (8,192-capped) | **141,117** | 115,725 | **+21.9%** [+18.6%, +25.5%] |
+| Retained tokens (uncapped) | **157,313** | 117,060 | **+34.4%** [+24.1%, +46.4%] |
+| DCLM-passing tokens (8,192-capped) | **47,116** | 42,951 | **+9.7%** [+3.5%, +16.7%] |
+| FineWeb-Edu ≥ 3 tokens (8,192-capped) | **11,937** | 10,530 | **+13.4%** [+2.2%, +24.3%] |
+| FineWeb-Edu ≥ 3 share of kept docs | **6.17%** | 6.13% | +0.7% [-6.9%, +8.7%] |
+| Median extractor latency | **34.2 ms/pg** | 47.8 ms/pg | **-28%** |
 
-Trained on WMB, scored on benchmarks the model never saw. Each column uses that benchmark's own metric.
+Uncapped classifier-passing gains are larger (+20.3% DCLM, +54.6% FineWeb-Edu). After FineWeb's
+`datatrove` MinHash LSH dedup (5-gram, 14×8) over the kept docs, all gains hold (**+21.8%**
+retained, **+9.1%** DCLM, **+13.4%** FineWeb-Edu capped), with `mini` dropping fewer
+near-duplicates than `trafilatura` (0.59% vs 2.03%).
 
-| model | WMB (ROUGE-5) | WCXB (word-F1) | DAnIEL (ROUGE-L) |
-|---|---|---|---|
-| `base` recipe, 3 seeds | 0.9311 | 0.8633 | 0.9175 |
-| `mini` | 0.9114 | 0.8529 | 0.8925 |
-| trafilatura | 0.7525 | 0.8584 | 0.8255 |
-| readability | 0.8016 | 0.7653 | 0.8904 |
-| resiliparse | 0.7135 | 0.7909 | 0.7094 |
+## Benchmarks (zero-shot)
 
-`mini` is the shipped model; the `base` row is the research mean of its recipe's three seeds.
-Heuristics are single deterministic runs.
+`0.4.0` was trained without seeing WebMainBench (WMB), WCXB, or DAnIEL. Every score below is
+zero-shot out of the box with default settings:
+
+| benchmark | `htmlsift base` (GPU) | `htmlsift mini` (CPU) | `trafilatura` | best CPU heuristic | best GPU LLM |
+|---|---:|---:|---:|---|---|
+| **WMB 7,809** (ROUGE-5) | **0.8650** | **0.8463** | 0.6402 | `magic-html` 0.7138 | `Dripper 0.6B` 0.8779 |
+| **WMB 545** (fine-grained) | **0.6544** | **0.6322** | 0.4013 | `magic-html` 0.4996 | `MinerU-HTML 0.6B` 0.8256 |
+| **WCXB Dev** (F1, 1,497) | **0.8549** | **0.8526** | 0.791 | `rs-trafilatura` 0.859 | `MinerU-HTML 0.6B` 0.827 |
+| **WCXB Test** (F1, 511) | **0.8736** | **0.8680** | 0.833 | `rs-trafilatura` 0.893 | — |
+| **DAnIEL** (ROUGE-L, 5 langs) | **0.8615** | **0.8576** | 0.8255 | `readability` 0.8904 | — |
+
+The `best CPU heuristic` column changes on every benchmark because each heuristic hard-codes one
+policy. Zero-shot on CPU, `mini` beats `trafilatura` on every board, leads every CPU heuristic on
+WebMainBench by 13–22 points (within 3.2 points of the 0.6B GPU model Dripper; `base` closes that
+gap to 1.3 points), and sits within 0.4–0.6 points of `rs-trafilatura` on WCXB Dev while ahead of
+`MinerU-HTML 0.6B` and `ReaderLM-v2 1.5B`.
+
+## Speed and memory
+
+One CPU thread in a 2 vCPU / 4 GB container (Intel i7-6820HQ), extraction only:
+
+| extractor | median ms/page | pages/s | RAM after load |
+|---|---:|---:|---|
+| **`htmlsift mini`** | **~33** | **~30** | ~200 MB (~275 MB steady) |
+| `trafilatura` | 44.0 | 22.7 | 48 MB |
+| `readability` | 31.1 | 32.2 | 34 MB |
+| `resiliparse` | 2.2 | 453.6 | 26 MB |
+
+On GPU (`NVIDIA RTX PRO 4500 Blackwell`, WMB test545, band attention), `base` sustains **17.8
+pages/s** full-pipeline (**29.8 pages/s** model-only; batch-1 p50 **12.5 ms**, p90 **53.0 ms**),
+about 15x the full-pipeline throughput of `MinerU-HTML v1.1` (`1.16 pages/s` on RTX 4090).
+
+## Adapt it to your own policy
+
+As a clean test of policy adaptation without language or site leakage, we start from `0.4.0`
+`mini` (which trails `readability` zero-shot on DAnIEL's strict news-`<p>` policy), fine-tune
+strictly on **English** DAnIEL pages, and evaluate on all **1,214 unseen Greek, Polish, Russian,
+and Chinese pages** (3 seeds, int8; `experiments/daniel-en-ladder-neutral-mini.yaml` in
+[htmlsift-research](https://github.com/koivualeksi/htmlsift-research)):
+
+- **25 English pages** lift 4-language unseen macro ROUGE-L from `0.8539` to **`0.8867 ± 0.0026`**,
+  clearing `readability` (`0.8826`) across four unseen scripts.
+- **100 English pages** reach **`0.8999 ± 0.0003`**, and **400 English pages** reach
+  **`0.9157 ± 0.0012`**, beating `readability` on every unseen language simultaneously (including
+  **+10.7 points on Russian** without a single Russian training page).
+- **Fast on CPU:** Warm-starting `mini` on 25–100 pages trains in a few minutes on a laptop CPU.
+  The same pattern holds on WCXB Articles (`0.928` to `0.942` at 25 pages, clearing `trafilatura`'s
+  `0.937`, and `0.954` at 100 pages).
+
+> **Need a custom model or extraction policy?** If you want htmlsift tuned for your own page
+> types, layouts, or pretraining pipeline without setting up labelling and training yourself,
+> reach out on [LinkedIn](https://www.linkedin.com/in/aleksikoivu).
 
 ## When not to use it
 
-- **Off-policy pages with nothing to retrain on.** Zero-shot on benchmarks labelled under
-  other policies, `mini` is about level with the best heuristic. The clear lead is on WMB's
-  policy, or on one you train it on.
-- **Tight memory.** `mini` holds ~275 MB between pages, where the heuristic extractors take a
-  few tens of MB, and a very large page can exhaust a 1–2 GB machine.
-- **Raw speed above all.** `mini` runs at heuristic speed; resiliparse is an order of
-  magnitude faster, at markedly lower accuracy.
+- **Raw speed above all.** `mini` runs at ~30 pages/s per core; `resiliparse` is ~15x faster at
+  markedly lower accuracy.
+- **Tight memory.** `mini` holds ~275 MB between pages, where heuristic extractors take a few
+  tens of MB, and a very large page can exhaust a 1–2 GB machine unless `max_bytes=` is set.
+- **Complex tables on GPU budget.** If you already run a 0.6B+ GPU extractor like MinerU-HTML
+  specifically for complex HTML tables (`table_edit` / `table_TEDS`), a dedicated VLM/LLM
+  extractor still leads there, at ~15x lower throughput.
 
-## Install
+## Installation
+
+Requires Python 3.10+.
 
 ```bash
-pip install htmlsift          # default: the mini model (CPU, ONNX)
-pip install htmlsift[full]    # adds the base 311M model (torch; GPU-capable)
+pip install htmlsift          # mini model (CPU, ONNX: onnxruntime, tokenizers, lxml, numpy, huggingface-hub, w3lib)
+pip install htmlsift[full]    # adds base 311M model (torch + transformers; GPU-capable)
 ```
 
-- `htmlsift` — the `mini` model only; few dependencies (onnxruntime + tokenizers + lxml +
-  numpy + huggingface-hub + w3lib). First use downloads ~43 MB of model files.
-- `htmlsift[full]` — adds `torch` + `transformers` to run `base`. First use of `base`
-  downloads ~1 GB.
-
-Requires Python 3.10+. Model files download from the Hugging Face Hub on first use and are
-cached; run `htmlsift download <mode>` to prefetch, or set `HF_HUB_OFFLINE=1` to run from
-cache only.
+Model files download from the Hugging Face Hub on first use (~43 MB for `mini`, ~1 GB for `base`)
+and are cached locally. Prefetch with `htmlsift download mini` (or `base`), or set
+`HF_HUB_OFFLINE=1` to run from cache only.
 
 ### Memory (`mini`)
 
-About 235 MB once loaded and around 275 MB between pages on Linux; each page's memory is
-freed when it finishes. Memory grows with page length (about 12 KB per rendered line for
-inference, plus parsing): a typical page adds about 5 MB, a 5 MB page with 16,000 rendered
-lines up to ~280 MB, so a very large page can exhaust RAM on a 1–2 GB machine. Set
-`max_bytes=` (CLI `--max-bytes N`) to reject larger pages before they are parsed; they
-raise `PageTooLarge`, a `ValueError`, and are never truncated.
+Once loaded, `mini` uses ~200 MB on Linux (~275 MB steady between pages; ~35 MB mmap embedding
+table shared across workers). Memory grows with page length (~1 KB per rendered line and ~1 KB
+per distinct token) and is freed after each page. Set `max_bytes=` (CLI `--max-bytes N`) on
+1–2 GB machines to reject oversized pages before parsing (`PageTooLarge`, a `ValueError`, never
+truncates).
 
 ## Usage
 
 ```python
 from htmlsift import Extractor
 
-ex = Extractor()                     # defaults to "mini"
+ex = Extractor()                     # defaults to "mini" (CPU-only ONNX)
 ex.extract(html)                     # -> str (plain text)
-ex.extract(html, output="html")      # structure, links, images kept
+ex.extract(html, output="html")      # keep structure, links, images
 ex.extract(html, output="markdown")  # clean markdown: [text](url), ![alt](src)
-ex.extract(html, with_blocks=True)   # -> (blocks, probs)
+ex.extract(html, with_blocks=True)   # -> (blocks, probs), raw per-line scores
 
 import htmlsift
-htmlsift.extract(html)               # module-level convenience
+htmlsift.extract(html)               # module-level convenience (cached singleton)
 ```
 
-Raw bytes are decoded for you (byte order mark, then `encoding=`, then `<meta charset>`,
-then utf-8 / cp1252):
+Using `base` (requires `pip install htmlsift[full]`; only `base` runs on GPU):
 
 ```python
-ex.extract(response.content)                       # charset from the page itself
-ex.extract(payload, encoding="windows-1251")       # charset from the HTTP / WARC header
+ex = Extractor("base")                           # uses GPU if present, else CPU (with a warning)
+ex = Extractor("base", device="cuda")            # require GPU
+ex = Extractor("base", device="cpu", threads=4)  # force CPU with explicit thread count
 ```
 
-Make links and image URLs absolute in `html` / `markdown` output (the page's `<base href>`
-is honoured):
-
-```python
-ex.extract(html, output="markdown", base_url="https://example.com/blog/post")
-```
-
-Leave out the page title that starts the content, as pretraining text pipelines usually do
-(the first line, when it is an `h1`–`h6` or `p` matching the page's `<title>` or
-`og:title`; kept by default):
-
-```python
-ex.extract(html, drop_title=True)
-```
-
-Leave out repeated lines of 100 or more characters, and lines that repeat the line just
-before them, keeping the first copy (off by default), and move the keep/drop cut-off from its benchmarked default of 0.5:
-
-```python
-ex.extract(html, dedup=True)
-ex.extract(html, threshold=0.3)      # lower keeps more, higher keeps less
-```
-
-The larger model, from `htmlsift[full]`:
-
-```python
-ex = Extractor("base")               # 311M encoder; GPU when present, else CPU (with a warning)
-ex = Extractor("base", device="cuda")  # require the GPU
-```
-
-`mini` is CPU-only; only `base` runs on the GPU.
-
-## Output modes
+### Output modes
 
 | `output` | what you get |
 |---|---|
-| `text` (default) | selected content as plain text: no heading, emphasis, code, quote, rule or fence markers; list bullets and ordered-list numbers stay; a table row is its non-empty cells joined by two spaces (`a  b`) |
-| `html` | selected DOM, with structure / links / images kept |
+| `text` (default) | plain text: no heading, emphasis, code, quote, rule or fence markers; list bullets/numbers stay; table rows join non-empty cells with two spaces (`a  b`) |
+| `html` | selected DOM, with structure, links and images kept |
 | `markdown` | clean markdown, links and images preserved |
 
-`html` and `markdown` output are cleaned of active content: the elements the model never
-reads (`script`, `style`, `title`, `meta`, `link`, `base`) and SVG `<animate>` / `<set>`
-are dropped; `on*` event handlers and `srcdoc` are removed; a link or source whose scheme
-is not `http`, `https`, `mailto`, `tel` or `ftp` loses its target (`javascript:`,
-`data:` and app links such as `sms:`), its text stays. Relative links and `data:image/`
-in `<img src>` are kept. This is a basic cleanup, not a guarantee: run a full sanitizer
-such as [nh3](https://github.com/messense/nh3) before inserting the output into a web page.
+`html` and `markdown` output strip active elements (`script`, `style`, `on*` handlers, `srcdoc`,
+non-standard link schemes). This is basic cleanup, not a full security guarantee; run a sanitizer
+such as [nh3](https://github.com/messense/nh3) before inserting output into a web page.
 
-The lines exactly as the model scored them, markdown markers included, come from
-`with_blocks=True`:
+### Options
 
-```python
-blocks, probs = ex.extract(html, with_blocks=True)
-scored = "\n".join(b for b, p in zip(blocks, probs) if p > 0.5)
-```
+| option | default | summary |
+|---|---|---|
+| `encoding` | `None` | charset for `bytes` input (e.g. HTTP/WARC header); raises `TypeError` with `str` |
+| `base_url` | `None` | resolve relative links/images in `html` and `markdown` output against this URL |
+| `drop_title` | `False` | drop the leading line when it matches `<title>` / `og:title` (pretraining preset) |
+| `dedup` | `False` | drop repeated long lines (≥100 chars) and adjacent duplicate lines (pretraining preset) |
+| `threshold` | `0.5` | keep lines scored above `threshold` (only `0.5` is benchmarked) |
+| `max_bytes` | `None` | reject pages larger than `N` bytes with `PageTooLarge` before parsing |
+| `with_blocks` | `False` | return `(blocks, probs)` unthresholded, with markdown markers as scored by the model |
 
 ## Command line
 
@@ -196,13 +227,14 @@ htmlsift extract "crawl/*.html" --output markdown > out.jsonl   # one JSON line 
 htmlsift --version                                  # htmlsift, Python and backend versions
 ```
 
-Flags: `--output`, `--mode`, `--device`, `--base-url`, `--encoding`, `--drop-title`,
-`--dedup`, `--threshold`, `--max-bytes`, `--jsonl` (records
-even for a single file). Failed files become `{"path", "error"}` records and the exit code
-is 1. Output is utf-8.
+Flags: `--output`, `--mode`, `--device`, `--base-url`, `--encoding`, `--drop-title`, `--dedup`,
+`--threshold`, `--max-bytes`, `--jsonl` (records even for a single file). Failed files emit
+`{"path", "error"}` records and exit with `1`. Output is UTF-8.
 
 ## License
 
-Apache-2.0. Model weights are distributed from the Hugging Face Hub, also under Apache-2.0, and
-are trained on [WebMainBench](https://github.com/opendatalab/WebMainBench) (Apache-2.0); please
-attribute WebMainBench when you use them.
+Apache-2.0. See [LICENSE](https://github.com/koivualeksi/htmlsift/blob/main/LICENSE).
+
+Model weights are distributed from the Hugging Face Hub
+([koivualeksi/htmlsift-release](https://huggingface.co/koivualeksi/htmlsift-release)), also under
+Apache-2.0.

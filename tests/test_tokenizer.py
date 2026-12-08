@@ -70,8 +70,8 @@ def test_hub_falls_back_to_plain_without_gz(monkeypatch):
     paths = resolve_bundle("mini")
     assert paths["tokenizer"] == Path(f"/cache/mini/{TOKENIZER}")
     assert calls.index(f"mini/{TOKENIZER_GZ}") < calls.index(f"mini/{TOKENIZER}")
-    assert len(calls) == len(set(calls)) == 5
-    assert set(paths) == {"table", "head", "tokenizer", "manifest"}
+    assert len(calls) == len(set(calls)) == 7
+    assert set(paths) == {"table_q", "table_scale", "head_fwd", "head_bwd", "tokenizer", "manifest"}
 
 
 def test_hub_uses_gz_when_present(monkeypatch):
