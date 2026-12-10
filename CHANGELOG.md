@@ -6,6 +6,24 @@ All notable changes to htmlsift are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-10
+
+### Changed
+- The lxml floor is lowered to `lxml>=5.1.1,<7` (was `>=6.0.4`), so htmlsift installs
+  next to benchmark harnesses that pin an older lxml, such as WebMainBench, whose
+  `magic-html` needs `lxml<5.2`. lxml 6 is still recommended: its libxml2 2.14 is what
+  the models were trained on. lxml 5.1.1 (libxml2 2.12) parses a few pages differently.
+  The score changes are negligible, measured for `mini` against lxml 6.2.1 on Linux:
+  WebMainBench 7,809 +0.0001 (32 pages differ), WebMainBench 545 unchanged (0 pages),
+  WCXB Dev -0.0000 (19 pages) and Test -0.0001 (5 pages), DAnIEL +0.0033 (76 pages).
+  The code and models are unchanged from 0.4.0.
+
+### Fixed
+- The README's WebMainBench 7,809 scores for `mini` were measured on lxml 5.1.1, not
+  on the lxml 6 the package installed. They are now the lxml 6.2.1 scores: 0.8461 overall
+  (was 0.8463), 0.8903 / 0.8466 / 0.8009 on Simple / Mid / Hard (was 0.8904 / 0.8467 /
+  0.8010).
+
 ## [0.4.0] - 2026-12-07
 
 ### Added
@@ -233,7 +251,8 @@ Documentation and packaging metadata only — no code or model changes since 0.1
   warning on CPU fallback.
 - Model bundles fetched from the Hugging Face Hub, pinned to a fixed commit revision.
 
-[Unreleased]: https://github.com/koivualeksi/htmlsift/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/koivualeksi/htmlsift/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/koivualeksi/htmlsift/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/koivualeksi/htmlsift/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/koivualeksi/htmlsift/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/koivualeksi/htmlsift/compare/v0.2.1...v0.3.0
