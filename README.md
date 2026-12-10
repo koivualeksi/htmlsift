@@ -95,7 +95,8 @@ leading page title (kept as metadata in pretraining corpora).
 
 Pipeline yield gains could in principle come from gaming quality filters. To check extraction
 quality directly, `0.4.0` was trained without seeing WebMainBench (WMB), WCXB, or DAnIEL. Every
-score below is zero-shot out of the box with default settings.
+score below is zero-shot out of the box with default settings, measured on Linux with lxml 6
+(libxml2 2.14, the parser the models were trained on).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cpu_speed_accuracy-dark.svg">
@@ -106,7 +107,7 @@ score below is zero-shot out of the box with default settings.
 
 | benchmark | `htmlsift base` (GPU) | `htmlsift mini` (CPU) | `trafilatura` | best CPU heuristic | best GPU LLM |
 |---|---:|---:|---:|---|---|
-| **WMB 7,809** (ROUGE-5) | **0.8650** | **0.8463** | 0.6402 | `magic-html` 0.7138 | `Dripper 0.6B` 0.8779 |
+| **WMB 7,809** (ROUGE-5) | **0.8650** | **0.8461** | 0.6402 | `magic-html` 0.7138 | `Dripper 0.6B` 0.8779 |
 | **WMB 545** (fine-grained) | **0.6544** | **0.6322** | 0.4013 | `magic-html` 0.4996 | `MinerU-HTML 0.6B` 0.8256 |
 | **WCXB Dev** (F1, 1,497) | **0.8549** | **0.8526** | 0.791 | `rs-trafilatura` 0.859 | `MinerU-HTML 0.6B` 0.827 |
 | **WCXB Test** (F1, 511) | **0.8736** | **0.8680** | 0.833 | `rs-trafilatura` 0.893 | — |
@@ -131,7 +132,7 @@ down by page difficulty:
 |---|---|---:|---:|---:|---:|
 | `Dripper 0.6B` | GPU | 0.8779 | — | — | — |
 | **`htmlsift base`** | **GPU** | **0.8650** | — | — | — |
-| **`htmlsift mini`** | **CPU** | **0.8463** | **0.8904** | **0.8467** | **0.8010** |
+| **`htmlsift mini`** | **CPU** | **0.8461** | **0.8903** | **0.8466** | **0.8009** |
 | `magic-html` | CPU | 0.7138 | — | — | 0.6434 |
 | `readability` | CPU | 0.6543 | — | — | — |
 | `trafilatura` | CPU | 0.6402 | — | — | — |
@@ -318,6 +319,11 @@ pip install htmlsift[full]    # adds base 311M model (torch + transformers; GPU-
 Model files download from the Hugging Face Hub on first use (~43 MB for `mini`, ~1 GB for `base`)
 and are cached locally. Prefetch with `htmlsift download mini` (or `base`), or set
 `HF_HUB_OFFLINE=1` to run from cache only.
+
+lxml 6 is recommended. lxml 5.1.1 and later also work, for environments that pin an older lxml
+(such as WebMainBench's `magic-html`), but their older libxml2 parses a few pages differently:
+on lxml 5.1.1, `mini` scores move by 0.0001 or less on WebMainBench and WCXB and by +0.0033 on
+DAnIEL.
 
 ### Memory (`mini`)
 
