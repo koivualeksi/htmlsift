@@ -5,6 +5,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![HF model](https://img.shields.io/badge/%F0%9F%A4%97%20model-htmlsift--release-yellow)](https://huggingface.co/koivualeksi/htmlsift-release)
 [![HF Space](https://img.shields.io/badge/%F0%9F%A4%97%20Space-try%20it-blue)](https://huggingface.co/spaces/koivualeksi/htmlsift)
+[![Blog](https://img.shields.io/badge/blog-FineWeb%20%26%20NeMo%20Curator-orange)](https://koivualeksi.github.io/blog/htmlsift-pipelines/)
 
 ### Annotation is a policy.
 
@@ -15,10 +16,9 @@ pipelines, RAG, scraping and archiving.
 The default **`mini`** model is a 43 MB int8 ONNX line classifier running on CPU at ~30 pages/s
 with no PyTorch dependency (Apache-2.0). Compared against `trafilatura` out of the box:
 
-- **Pretraining yield (30,000 fresh Common Crawl pages, FineWeb stack):** **+21.9%** retained
-  tokens (8k-capped), **+9.7%** DCLM-passing tokens, **+13.4%** FineWeb-Edu ≥ 3 tokens, at
-  **28% lower median latency**. All token gains hold after MinHash deduplication, with 3x fewer
-  near-duplicates dropped (0.59% vs 2.03%).
+- **Pretraining yield (30,000 fresh Common Crawl pages, 8k-capped tokens):**
+  - **NVIDIA NeMo Curator 1.4.0 (4-way):** **1.55× faster** than `trafilatura` (`194.7s` vs `302.3s`; `resiliparse` `34.0s`), highest English filter survival (`64.3%`), and top English yield across all 3 quality scorers (**+15.6%\*** DCLM, **+15.1%\*** FineWeb-Edu ≥ 3, **+13.1%\*** DCLM + Edu ≥ 3 vs. `trafilatura`).
+  - **Hugging Face `datatrove` (FineWeb / FineWeb-2):** **1.95× faster** than `trafilatura` (`65.8` vs `128.0 ms/doc`), **+20.3%\*** English deduped tokens (**+6.2%\*** DCLM, `+9.4%` Edu ≥ 3), **+20.1%\*** FineWeb-2 non-English tokens (`mFineWeb-Edu` `-0.3%` and `HQ-Plus` `-5.3%` flat).
 - **Zero-shot accuracy across public benchmarks:** **+20.6 ROUGE-5** on WebMainBench (7,809
   pages), **+3.5 F1** on WCXB Test (**+6.2** on Dev), and **+3.2 ROUGE-L** on DAnIEL (5
   languages).
@@ -30,6 +30,10 @@ with no PyTorch dependency (Apache-2.0). Compared against `trafilatura` out of t
 Compare `htmlsift mini` side-by-side against `trafilatura`, `readability`, and `resiliparse` on
 pre-selected pages or paste your own HTML in the browser:
 [htmlsift on Hugging Face Spaces](https://huggingface.co/spaces/koivualeksi/htmlsift).
+
+Read the full pipeline benchmark writeup:  
+[Fast ML HTML Extraction on CPU: Testing htmlsift in FineWeb & NeMo Curator](https://koivualeksi.github.io/blog/htmlsift-pipelines/)
+([Colab reproductions](https://github.com/koivualeksi/htmlsift-pipelines)).
 
 ## Quick start
 
@@ -58,38 +62,55 @@ benchmark below is zero-shot:
 Both are retrainable on your own labels. Training scripts and evaluation harnesses live in
 [htmlsift-research](https://github.com/koivualeksi/htmlsift-research).
 
-## Pretraining pipeline yield (FineWeb / `datatrove`)
+## Pretraining pipeline yield (FineWeb & NeMo Curator)
 
 Benchmark F1 only measures extraction in isolation. In pretraining pipelines, extracted text still
-has to survive deduplication, repetition and quality filters (`LanguageFilter` ->
-`GopherRepetition` -> `GopherQuality` -> `C4` -> `FineWebQuality`) and classifier scoring
-(DCLM, FineWeb-Edu).
+has to survive heuristic filters, deduplication, and quality scoring (DCLM, FineWeb-Edu).
 
-Across **30,000 random eligible pages** from 20 fresh `CC-MAIN-2026-43` Common Crawl WARCs
-(1,500 pages/WARC), `htmlsift mini` (`output="text", dedup=True, drop_title=True`) yields
-**+21.9% more retained tokens**, **+9.7% more DCLM tokens**, and **+13.4% more FineWeb-Edu ≥ 3
-tokens** than `datatrove`'s `Trafilatura(favour_precision=True)` while running **28% faster**
-(GPT-2 tokens; 95% CIs from 5,000 WARC-clustered bootstrap replicates):
+Across **30,000 fresh pages** from 20 `CC-MAIN-2026-43` Common Crawl WARCs (1,500 pages/WARC),
+`htmlsift mini` (`output="text", dedup=True, drop_title=True`) was tested in unmodified
+**NVIDIA NeMo Curator 1.4.0** and **Hugging Face `datatrove`** (FineWeb & FineWeb-2) pipelines.
+All token counts below are **8,192-capped** per 1,000 input pages; `*` marks 95% WARC-clustered
+bootstrap CIs (5,000 replicates) that exclude 0. Full writeup:
+[koivualeksi.github.io/blog/htmlsift-pipelines](https://koivualeksi.github.io/blog/htmlsift-pipelines/) ·
+Colab notebooks: [koivualeksi/htmlsift-pipelines](https://github.com/koivualeksi/htmlsift-pipelines).
 
-| metric (per 1,000 pages) | `htmlsift mini` (0.4.0) | `trafilatura` | rel Δ [95% CI] |
+### NVIDIA NeMo Curator 1.4.0 (4-way, English, 12 vCPU Ray)
+
+| metric (GPT-2 tokens / 1k pages) | `htmlsift mini` | `trafilatura` | `resiliparse` | `justext` |
+|---|---:|---:|---:|---:|
+| Extraction wall time (30k pages) | **194.7 s** | 302.3 s (1.55× slower) | **34.0 s** (5.7× faster) | 122.1 s (1.6× faster) |
+| Kept docs | **190.9** | 182.1 (+4.8%\*) | 186.5 (+2.3%\*) | 178.3 (+7.0%\*) |
+| Retained tokens | 145,507 | 124,554 (+16.8%\*) | 137,323 (+6.0%\*) | **152,356** (-4.5%\*) |
+| **`dclm` tokens** | **58,136** | 50,293 (**+15.6%\***) | 48,304 (**+20.4%\***) | 54,667 (**+6.3%\***) |
+| **`edu3` tokens** | **12,505** | 10,864 (**+15.1%\***) | 12,067 (+3.6%) | 11,560 (**+8.2%\***) |
+| **`dclm+edu3` tokens** | **10,013** | 8,853 (**+13.1%\***) | 8,475 (**+18.2%\***) | 8,700 (**+15.1%\***) |
+
+`htmlsift mini` also had the highest English heuristic-filter survival (`64.3%` vs `51.4%`
+`trafilatura`, `55.5%` `resiliparse`), and on Curator's non-English split yielded **+13.3%\***
+more retained tokens and **+41.5%\*** more `mDCLM` tokens than `trafilatura`. `resiliparse`
+remains fastest on raw CPU speed (`34.0 s`).
+
+### Hugging Face `datatrove` (FineWeb & FineWeb-2, vs. `trafilatura`)
+
+Extraction averaged **65.8 ms/doc** for `htmlsift mini` vs **128.0 ms/doc** for
+`Trafilatura(favour_precision=True)` (**1.95× faster**):
+
+| split & stage | `htmlsift` docs/1k | `traf.` docs/1k | Δ tokens (8k-capped, 95% CI) |
 |---|---:|---:|---|
-| Kept docs | 140.5 | 145.8 | -3.7% [-5.5%, -1.8%] |
-| Retained tokens (8,192-capped) | **141,117** | 115,725 | **+21.9%** [+18.6%, +25.5%] |
-| Retained tokens (uncapped) | **157,313** | 117,060 | **+34.4%** [+24.1%, +46.4%] |
-| DCLM-passing tokens (8,192-capped) | **47,116** | 42,951 | **+9.7%** [+3.5%, +16.7%] |
-| FineWeb-Edu ≥ 3 tokens (8,192-capped) | **11,937** | 10,530 | **+13.4%** [+2.2%, +24.3%] |
-| FineWeb-Edu ≥ 3 share of kept docs | **6.17%** | 6.13% | +0.7% [-6.9%, +8.7%] |
-| Median extractor latency | **34.2 ms/pg** | 47.8 ms/pg | **-28%** |
+| **FineWeb EN** — `deduped` (pool) | 139.6 | 143.1 | **+20.3%** [+17.4%, +23.5%] |
+| **FineWeb EN** — `deduped` (1s timeout) | 139.2 | 142.7 | **+20.8%** [+17.5%, +24.2%] |
+| **FineWeb EN** — `dclm` | 36.5 | 40.0 | **+6.2%** [+1.3%, +11.2%] |
+| **FineWeb EN** — `edu3` | 8.8 | 9.1 | **+9.4%** [-1.3%, +19.8%] |
+| **FineWeb-2 Non-EN** — `fw2_final` (pool) | 230.5 | 230.9 | **+20.1%** [+18.0%, +22.2%] |
+| **FineWeb-2 Non-EN** — `hq_plus` | 18.4 | 22.4 | -5.3% [-13.7%, +3.9%] |
+| **FineWeb-2 Non-EN** — `medu3` | 13.7 | 15.0 | -0.3% [-4.9%, +4.5%] |
+| **FineWeb-2 Non-EN** — `mdclm` (sparse) | 3.2 | 2.7 | **+103.7%** [+67.9%, +166.4%] |
 
-Uncapped classifier-passing gains are larger (+20.3% DCLM, +54.6% FineWeb-Edu); capping at 8,192
-tokens/doc confirms the gain is broad across documents rather than driven by a few very long
-pages. After FineWeb's `datatrove` MinHash LSH dedup (5-gram, 14×8) over the kept docs, all gains
-hold (**+21.8%** retained, **+9.1%** DCLM, **+13.4%** FineWeb-Edu capped), with `mini` dropping
-fewer near-duplicates than `trafilatura` (0.59% vs 2.03%).
-
-The FineWeb preset (`dedup=True, drop_title=True`, shown in [Quick start](#quick-start)) strips
-repeated headings or duplicated mobile/desktop blocks that trip repetition filters, and drops the
-leading page title (kept as metadata in pretraining corpora).
+*Notes:* Uncapped FineWeb `edu3` is `+44.3%`, skewed by 6 documents over 8,192 tokens (the
+8k-capped `+9.4%` is the fair figure). On FineWeb-2, `medu3` (`-0.3%`) and `hq_plus` (`-5.3%`)
+stay flat/slightly negative. The pretraining preset (`dedup=True, drop_title=True`, shown in
+[Quick start](#quick-start)) strips repeated blocks and the leading page title.
 
 ## Benchmarks (zero-shot)
 
