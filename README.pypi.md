@@ -19,9 +19,10 @@ with no PyTorch dependency (Apache-2.0). Compared against `trafilatura` out of t
   tokens (8k-capped), **+9.7%** DCLM-passing tokens, **+13.4%** FineWeb-Edu ≥ 3 tokens, at
   **28% lower median latency**. All token gains hold after MinHash deduplication, with 3x fewer
   near-duplicates dropped (0.59% vs 2.03%).
-- **Zero-shot accuracy across public benchmarks:** **+20.6 ROUGE-5** on WebMainBench (7,809
-  pages), **+3.5 F1** on WCXB Test (**+6.2** on Dev), and **+3.2 ROUGE-L** on DAnIEL (5
-  languages).
+- **Zero-shot accuracy across public benchmarks (vs. `trafilatura 2.4.0` / benchmark leaderboards):**
+  **+12.3 ROUGE-5** (+20.6 vs. WMB paper) on WebMainBench (7,809 pages), **+3.1 F1** (+6.2 vs.
+  leaderboard) on WCXB Dev, **+0.4 F1** (+3.5 vs. leaderboard) on WCXB Test, and **+3.1 ROUGE-L**
+  on DAnIEL (5 languages).
 - **Retrainable to your own policy:** Public benchmarks disagree on boundary cases (titles,
   comments, sidebars, product specs). Because htmlsift learns the keep/drop decision from
   labelled pages instead of hard-coding rules, 25–100 labelled pages shift it to match your
@@ -91,19 +92,19 @@ near-duplicates than `trafilatura` (0.59% vs 2.03%).
 zero-shot out of the box with default settings, measured on Linux with lxml 6 (libxml2 2.14, the
 parser the models were trained on):
 
-| benchmark | `htmlsift base` (GPU) | `htmlsift mini` (CPU) | `trafilatura` | best CPU heuristic | best GPU LLM |
-|---|---:|---:|---:|---|---|
-| **WMB 7,809** (ROUGE-5) | **0.8650** | **0.8461** | 0.6402 | `magic-html` 0.7138 | `Dripper 0.6B` 0.8779 |
-| **WMB 545** (fine-grained) | **0.6544** | **0.6322** | 0.4013 | `magic-html` 0.4996 | `MinerU-HTML 0.6B` 0.8256 |
-| **WCXB Dev** (F1, 1,497) | **0.8549** | **0.8526** | 0.791 | `rs-trafilatura` 0.859 | `MinerU-HTML 0.6B` 0.827 |
-| **WCXB Test** (F1, 511) | **0.8736** | **0.8680** | 0.833 | `rs-trafilatura` 0.893 | — |
-| **DAnIEL** (ROUGE-L, 5 langs) | **0.8615** | **0.8576** | 0.8255 | `readability` 0.8904 | — |
+| benchmark | `htmlsift base` (GPU) | `htmlsift mini` (CPU) | `trafilatura` (board) | `trafilatura 2.4.0` | best CPU heuristic | best GPU LLM |
+|---|---:|---:|---:|---:|---|---|
+| **WMB 7,809** (ROUGE-5) | **0.8650** | **0.8461** | 0.6402 | 0.7234 | `trafilatura 2.4.0` 0.7234 | `Dripper 0.6B` 0.8779 |
+| **WMB 545** (fine-grained) | **0.6544** | **0.6322** | 0.4013 | 0.4821 | `magic-html` 0.4996 | `MinerU-HTML 0.6B` 0.8256 |
+| **WCXB Dev** (F1, 1,497) | **0.8549** | **0.8526** | 0.791 | 0.8221 | `rs-trafilatura` 0.859 | `MinerU-HTML 0.6B` 0.827 |
+| **WCXB Test** (F1, 511) | **0.8736** | **0.8680** | 0.833 | 0.8643 | `rs-trafilatura` 0.893 | — |
+| **DAnIEL** (ROUGE-L, 5 langs) | **0.8615** | **0.8576** | 0.8255 | 0.8268 | `readability` 0.8904 | — |
 
 The `best CPU heuristic` column changes on every benchmark because each heuristic hard-codes one
-policy. Zero-shot on CPU, `mini` beats `trafilatura` on every board, leads every CPU heuristic on
-WebMainBench by 13–22 points (within 3.2 points of the 0.6B GPU model Dripper; `base` closes that
-gap to 1.3 points), and sits within 0.4–0.6 points of `rs-trafilatura` on WCXB Dev while ahead of
-`MinerU-HTML 0.6B` and `ReaderLM-v2 1.5B`.
+policy. Zero-shot on CPU, `mini` beats `trafilatura 2.4.0` on every board, leads every CPU
+heuristic on WebMainBench by 12–22 points (within 3.2 points of the 0.6B GPU model Dripper;
+`base` closes that gap to 1.3 points), and sits within 0.4–0.6 points of `rs-trafilatura` on WCXB
+Dev while ahead of `MinerU-HTML 0.6B` and `ReaderLM-v2 1.5B`.
 
 ## Speed and memory
 
