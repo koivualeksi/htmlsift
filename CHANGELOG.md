@@ -7,6 +7,12 @@ All notable changes to htmlsift are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- `page_members()` no longer pre-allocates `tok_idx` or `block_spans` lists and
+  builds contiguous per-block token ranges directly (`list(range(ti, j))`) with an
+  exact fallback for embedded special or zero-width tokens; `apply_cap()` returns
+  early without copying or renumbering when no block exceeds `cap`. Cuts
+  `page_members` latency by ~25–27% (p50 0.24 → 0.18 ms on 200 real pages, 0/200
+  output diffs). Output and model inputs are unchanged.
 - `collect_features()` now packs the 30 Group-A ancestor tags plus `has_link` (`<a>`)
   into a single 31-bit integer mask per cached DOM element instead of allocating
   `frozenset` objects and doing per-tag string dict lookups, and unpacks Group-A
