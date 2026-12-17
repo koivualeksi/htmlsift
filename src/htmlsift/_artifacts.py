@@ -6,11 +6,9 @@ uses hf_hub_download, which caches to the standard HF cache; a local directory c
 override the fetch during development.
 """
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
-
-from huggingface_hub import hf_hub_download
-from huggingface_hub.utils import EntryNotFoundError
 
 REPO = "koivualeksi/htmlsift-release"
 REVISION = "954f6d0fb90066c296236df39327946708f2f12b"   # release commit with both mini/
@@ -65,21 +63,58 @@ class Manifest:
                    zscore_mean=z.get("mean", []), zscore_std=z.get("std", []))
 
 
+def _hf_hub_cache():
+    """Standard huggingface_hub cache dir, resolved without importing huggingface_hub."""
+    if hub := os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE"):
+        return Path(os.path.expandvars(hub)).expanduser()
+    if home := os.environ.get("HF_HOME"):
+        return Path(os.path.expandvars(home)).expanduser() / "hub"
+    xdg = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return Path(xdg) / "huggingface" / "hub"
+
+
+def _cached_bundle(mode, layout):
+    """Cached snapshot paths for `mode` if every file is on disk, else None.
+    Lets warm runs skip importing huggingface_hub (~0.6 s of cold-start import time)."""
+    if not REVISION:
+        return None
+    snap = _hf_hub_cache() / f"models--{REPO.replace('/', '--')}" / "snapshots" / REVISION / mode
+    files = {k: v for k, v in layout.items() if k != "tokenizer"}
+    paths = {name: snap / fn for name, fn in files.items()}
+    if not all(p.is_file() for p in paths.values()):
+        return None
+    gz = snap / TOKENIZER_GZ
+    tok = gz if gz.is_file() else snap / TOKENIZER
+    if not tok.is_file():
+        return None
+    paths["tokenizer"] = tok
+    return paths
+
+
+def _hf_download(repo, filename, revision=None):
+    from huggingface_hub import hf_hub_download
+    return hf_hub_download(repo, filename, revision=revision)
+
+
 def resolve_bundle(mode, local_dir=None):
     """{logical name -> local file path} for `mode`'s bundle. A local_dir reads the
-    files straight off disk (development); otherwise each is pulled from the release
-    repo at the pinned revision and cached by huggingface_hub."""
+    files straight off disk (development); otherwise a warm HF cache is read directly
+    and missing files are pulled from the release repo at the pinned revision."""
     layout = BUNDLE_FILES[mode]
     if local_dir and mode == "mini":
         layout = MINI_FILES_NPY if (Path(local_dir) / TABLE_Q).exists() else MINI_FILES_ONNX
-    files = {k: v for k, v in layout.items() if k != "tokenizer"}
     if local_dir:
         base = Path(local_dir)
+        files = {k: v for k, v in layout.items() if k != "tokenizer"}
         paths = {name: base / fn for name, fn in files.items()}
-    else:
-        paths = {name: Path(hf_hub_download(REPO, f"{mode}/{fn}", revision=REVISION))
-                 for name, fn in files.items()}
-    paths["tokenizer"] = _tokenizer_path(mode, local_dir)
+        paths["tokenizer"] = _tokenizer_path(mode, local_dir)
+        return paths
+    if cached := _cached_bundle(mode, layout):
+        return cached
+    files = {k: v for k, v in layout.items() if k != "tokenizer"}
+    paths = {name: Path(_hf_download(REPO, f"{mode}/{fn}", revision=REVISION))
+             for name, fn in files.items()}
+    paths["tokenizer"] = _tokenizer_path(mode)
     return paths
 
 
@@ -88,7 +123,8 @@ def _tokenizer_path(mode, local_dir=None):
     if local_dir:
         gz = Path(local_dir) / TOKENIZER_GZ
         return gz if gz.exists() else Path(local_dir) / TOKENIZER
+    from huggingface_hub.utils import EntryNotFoundError
     try:
-        return Path(hf_hub_download(REPO, f"{mode}/{TOKENIZER_GZ}", revision=REVISION))
+        return Path(_hf_download(REPO, f"{mode}/{TOKENIZER_GZ}", revision=REVISION))
     except EntryNotFoundError:
-        return Path(hf_hub_download(REPO, f"{mode}/{TOKENIZER}", revision=REVISION))
+        return Path(_hf_download(REPO, f"{mode}/{TOKENIZER}", revision=REVISION))

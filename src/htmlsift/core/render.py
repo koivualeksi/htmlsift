@@ -109,23 +109,40 @@ def _cell_text(el):
     return txt, src
 
 
+# Per-line bitflags recorded during rendering for lightweight output-side checks (e.g. dedup)
+# without allocating full per-line piece sets when prune() is not needed.
+FLAG_PRE = 1
+FLAG_ROW = 2
+
+
 class _Renderer:
-    """Accumulates output lines and, per line, the set of source elements."""
+    """Accumulates output lines and, per line, the set of source elements.
+
+    When with_plain=True, emits marker-free plain lines in parallel in the same DOM walk
+    so output="text" avoids a second traversal and plines stays aligned with lines by
+    construction. When track_pieces=False, skips per-line piece sets needed only by prune()."""
 
     HR = "* * *"
     FENCE = "```"
 
-    def __init__(self, render_hidden=False, links=False):
+    def __init__(self, render_hidden=False, links=False, *, with_plain=False, track_pieces=False):
         self.render_hidden = render_hidden
         self.links = links
+        self.with_plain = with_plain
+        self.track_pieces = track_pieces
         self.lines = []
         self.line_src = []
-        self.line_pieces = []
+        self.line_flags = []
+        self.line_pieces = [] if track_pieces else None
+        self.plines = [] if with_plain else None
         self.buf = []
         self.buf_src = []
-        self.buf_pieces = []
+        self.buf_pieces = [] if track_pieces else None
+        self.pbuf = [] if with_plain else None
         self.linepfx = ""
+        self.plinepfx = ""
         self.pending = None
+        self.ppending = None
         self.swallow = False
         self.keep_lead = False
         self.quote = 0
@@ -137,45 +154,58 @@ class _Renderer:
     def _heading_pfx(self, level):
         return "#" * level + " "
 
-    def _cell(self, txt):
-        return txt
-
     def _row(self, texts):
         return "| " + " | ".join(texts) + " |"
+
+    def _plain_row(self, texts):
+        return "  ".join(t.replace("\\|", "|") for t in texts if t)
 
     def _sep(self, n):
         return "| " + " | ".join(["---"] * n) + " |"
 
-    def _wrap(self, el, open_s, inner, close_s):
-        return open_s + inner + close_s
-
-    def _append(self, line, src, pieces=()):
+    def _append(self, line, src, pieces=(), *, pline=None, flag=0):
         self.swallow = False
         if self.pending is not None:
             self.lines.append(self.pending); self.line_src.append(set())
-            self.line_pieces.append(set())
+            self.line_flags.append(0)
+            if self.with_plain:
+                self.plines.append(self.ppending)
+                self.ppending = None
+            if self.track_pieces:
+                self.line_pieces.append(set())
             self.pending = None
         self.lines.append(line); self.line_src.append(src)
-        self.line_pieces.append(set(pieces))
+        self.line_flags.append(flag)
+        if self.with_plain:
+            self.plines.append(line if pline is None else pline)
+        if self.track_pieces:
+            self.line_pieces.append(set(pieces))
 
     def flush(self):
         if not self.buf:
             return
         src = {s for s in self.buf_src if s is not None}
-        self._append((self._qpfx() + self.linepfx + "".join(self.buf)).rstrip(), src,
-                     self.buf_pieces)
-        self.buf = []; self.buf_src = []; self.buf_pieces = []; self.linepfx = ""
+        md = (self._qpfx() + self.linepfx + "".join(self.buf)).rstrip()
+        pl = (self.plinepfx + "".join(self.pbuf)).rstrip() if self.with_plain else None
+        self._append(md, src, self.buf_pieces if self.track_pieces else (), pline=pl)
+        self.buf = []; self.buf_src = []; self.linepfx = ""
+        if self.with_plain:
+            self.pbuf = []; self.plinepfx = ""
+        if self.track_pieces:
+            self.buf_pieces = []
 
     def blank(self):
         self.flush()
         if not self.lines:
             return
         self.pending = self._qpfx().rstrip() if self.quote else ""
+        if self.with_plain:
+            self.ppending = ""
 
-    def emit(self, line, src, pieces=()):
+    def emit(self, line, src, pieces=(), *, pline=None, flag=0):
         """Emit a standalone line with an explicit source set."""
         self.flush()
-        self._append(self._qpfx() + line, src if src else set(), pieces)
+        self._append(self._qpfx() + line, src if src else set(), pieces, pline=pline, flag=flag)
 
     def text(self, s, src, part):
         """part: "text" or "tail", which string of src s is."""
@@ -190,10 +220,20 @@ class _Renderer:
             s = s.lstrip()
             if not s:
                 return
-        self.buf.append(s); self.buf_src.append(src); self.buf_pieces.append((src, part))
+        self.buf.append(s); self.buf_src.append(src)
+        if self.track_pieces:
+            self.buf_pieces.append((src, part))
+        if self.with_plain:
+            # Heading lead space: keep the chunk in pbuf so the line is still emitted.
+            ps = s.lstrip() if (self.keep_lead and not self.plinepfx and not any(self.pbuf)) else s
+            self.pbuf.append(ps)
 
-    def raw(self, s, src):
-        self.buf.append(s); self.buf_src.append(src); self.buf_pieces.append((src, "whole"))
+    def raw(self, s, src, *, plain=None):
+        self.buf.append(s); self.buf_src.append(src)
+        if self.track_pieces:
+            self.buf_pieces.append((src, "whole"))
+        if self.with_plain:
+            self.pbuf.append(s if plain is None else plain)
 
     def children(self, el):
         self.text(el.text, el, "text")
@@ -216,10 +256,14 @@ class _Renderer:
         elif tag == "br":
             self.flush()
         elif tag == "hr":
-            self.blank(); self.emit(self.HR, {el}, [(el, "whole")]); self.blank()
+            self.blank()
+            self.emit(self.HR, {el}, [(el, "whole")] if self.track_pieces else (), pline="")
+            self.blank()
         elif tag in HEADING_TAGS:
             self.blank()
             self.linepfx = self._heading_pfx(HEADING_TAGS[tag])
+            if self.with_plain:
+                self.plinepfx = ""
             self.inner_keeping_lead(el)
             self.blank()
         elif tag in LIST_TAGS:
@@ -239,16 +283,25 @@ class _Renderer:
             self.flush(); self.children(el); self.flush()
         elif tag == "dd":
             self.flush(); self.linepfx = "    "
+            if self.with_plain:
+                self.plinepfx = "    "
             self.inner_keeping_lead(el); self.flush()
         elif tag in SIMPLE_BLOCK_TAGS:
             self.blank(); self.children(el); self.blank()
         elif tag in WRAP_TAGS:
             open_s, close_s = WRAP_TAGS[tag]
-            inner = _sub_inline(el, self.render_hidden, self.links)
-            if inner:
-                self.raw(self._wrap(el, open_s, inner, close_s), el)
+            if self.with_plain:
+                inner, pinner = _sub_inline_both(el, self.render_hidden, self.links)
+                if inner:
+                    self.raw(open_s + inner + close_s, el, plain=pinner)
+                else:
+                    self.swallow = True
             else:
-                self.swallow = True
+                inner = _sub_inline(el, self.render_hidden, self.links)
+                if inner:
+                    self.raw(open_s + inner + close_s, el)
+                else:
+                    self.swallow = True
         elif tag == "a" and self.links and el.get("href"):
             inner = _sub_inline(el, self.render_hidden, self.links)
             if inner:
@@ -284,18 +337,22 @@ class _Renderer:
         indent = "  " * (depth - 1)
         if self.list_stack and self.list_stack[-1][0] == "ol":
             n = self.list_stack[-1][1]; self.list_stack[-1][1] = n + 1
-            self.linepfx += f"{indent}{n}. "
+            pfx = f"{indent}{n}. "
         else:
-            self.linepfx += f"{indent}- "
+            pfx = f"{indent}- "
+        self.linepfx += pfx
+        if self.with_plain:
+            self.plinepfx += pfx
         self.children(el)
         self.flush()
 
     def pre(self, el):
         self.blank()
-        self._append(self.FENCE, {el})
+        self._append(self.FENCE, {el}, pline="")
         for j, line in enumerate(el.text_content().split("\n")):
-            self._append(line, {el}, [(el, "pre", j)])
-        self._append(self.FENCE, {el})
+            pieces = [(el, "pre", j)] if self.track_pieces else ()
+            self._append(line, {el}, pieces, pline=line, flag=FLAG_PRE)
+        self._append(self.FENCE, {el}, pline="")
         self.blank()
 
     def table(self, el):
@@ -324,54 +381,36 @@ class _Renderer:
             texts, src = [], {tr}
             for c in cells:
                 t, s = _cell_text(c)
-                texts.append(self._cell(t)); src |= s
+                texts.append(t); src |= s
             if not any(texts):                 # skip fully-empty rows
                 continue
-            self.emit(self._row(texts), src, [(tr, "whole")])
+            pieces = [(tr, "whole")] if self.track_pieces else ()
+            pline = self._plain_row(texts) if self.with_plain else None
+            self.emit(self._row(texts), src, pieces, pline=pline, flag=FLAG_ROW)
             if first:
-                self.emit(self._sep(len(cells)), src)
+                self.emit(self._sep(len(cells)), src, pline="")
                 first = False
         self.blank()
 
 
-class _PlainRenderer(_Renderer):
-    """The same walk and the same lines as _Renderer, without markdown markers.
-    Output only; list bullets and ordered numbers stay. A data-table row joins its
-    non-empty cells with two spaces, and the separator row is an empty line."""
-
-    HR = ""
-    FENCE = ""
-
-    def _qpfx(self):
-        return ""
-
-    def _heading_pfx(self, level):
-        return ""
-
-    def _cell(self, txt):
-        return txt.replace("\\|", "|")
-
-    def _row(self, texts):
-        return "  ".join(t for t in texts if t)
-
-    def _sep(self, n):
-        return ""
-
-    def _wrap(self, el, open_s, inner, close_s):
-        # The markdown inner decided that a chunk exists; this one may be "" (<b><hr></b>).
-        return _sub_inline(el, self.render_hidden, self.links, _PlainRenderer)
-
-    def text(self, s, src, part):
-        lead = self.keep_lead and not self.linepfx and not any(self.buf)
-        super().text(s, src, part)
-        if lead and self.buf:
-            # Heading lead space; the chunk stays in buf so the line is still emitted.
-            self.buf[-1] = self.buf[-1].lstrip()
-
-
-def _sub_inline(el, render_hidden=False, links=False, cls=_Renderer):
-    sub = cls(render_hidden, links); sub.children(el); sub.flush()
+def _sub_inline(el, render_hidden=False, links=False):
+    sub = _Renderer(render_hidden, links); sub.children(el); sub.flush()
     return " ".join(ln.strip() for ln in sub.lines if ln.strip())
+
+
+def _sub_inline_both(el, render_hidden=False, links=False):
+    sub = _Renderer(render_hidden, links, with_plain=True); sub.children(el); sub.flush()
+    md = " ".join(ln.strip() for ln in sub.lines if ln.strip())
+    plain = " ".join(ln.strip() for ln in sub.plines if ln.strip())
+    return md, plain
+
+
+def _render_extract(root, *, plain=False, pieces=False):
+    """Single-pass render for Extractor: returns (lines, plines, line_src, line_pieces,
+    line_flags), skipping plines or line_pieces when not requested."""
+    r = _Renderer(with_plain=plain, track_pieces=pieces)
+    r.walk(root); r.flush()
+    return r.lines, r.plines, r.line_src, r.line_pieces, r.line_flags
 
 
 def render_tree(root, render_hidden=False, links=False, plain=False, pieces=False):
@@ -395,11 +434,12 @@ def render_tree(root, render_hidden=False, links=False, plain=False, pieces=Fals
     plain=True renders the same lines without markdown markers (headings, emphasis,
     code, quotes, rules, fences, table pipes and separator rows) -- output-only, like
     links."""
-    cls = _PlainRenderer if plain else _Renderer
-    r = cls(render_hidden, links); r.walk(root); r.flush()
+    r = _Renderer(render_hidden, links, with_plain=plain, track_pieces=pieces)
+    r.walk(root); r.flush()
+    out = r.plines if plain else r.lines
     if pieces:
-        return r.lines, r.line_src, r.line_pieces
-    return r.lines, r.line_src
+        return out, r.line_src, r.line_pieces
+    return out, r.line_src
 
 
 def render(html_str, render_hidden=False, links=False, plain=False):

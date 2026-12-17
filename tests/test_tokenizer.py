@@ -51,8 +51,9 @@ def test_local_dir_picks_gz_when_present(tmp_path, present, expected):
         assert resolve_bundle(mode, local_dir=tmp_path)["tokenizer"] == tmp_path / expected
 
 
-def fake_hub(monkeypatch, has_gz):
-    """Replace hf_hub_download; returns the list of requested filenames."""
+def fake_hub(monkeypatch, tmp_path, has_gz):
+    """Replace _hf_download and isolate HF_HUB_CACHE; returns requested filenames."""
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "empty-cache"))
     calls = []
 
     def download(repo, filename, revision=None):
@@ -61,12 +62,12 @@ def fake_hub(monkeypatch, has_gz):
             raise LocalEntryNotFoundError(f"{filename} not found")
         return f"/cache/{filename}"
 
-    monkeypatch.setattr(_artifacts, "hf_hub_download", download)
+    monkeypatch.setattr(_artifacts, "_hf_download", download)
     return calls
 
 
-def test_hub_falls_back_to_plain_without_gz(monkeypatch):
-    calls = fake_hub(monkeypatch, has_gz=False)
+def test_hub_falls_back_to_plain_without_gz(monkeypatch, tmp_path):
+    calls = fake_hub(monkeypatch, tmp_path, has_gz=False)
     paths = resolve_bundle("mini")
     assert paths["tokenizer"] == Path(f"/cache/mini/{TOKENIZER}")
     assert calls.index(f"mini/{TOKENIZER_GZ}") < calls.index(f"mini/{TOKENIZER}")
@@ -74,8 +75,8 @@ def test_hub_falls_back_to_plain_without_gz(monkeypatch):
     assert set(paths) == {"table_q", "table_scale", "head_fwd", "head_bwd", "tokenizer", "manifest"}
 
 
-def test_hub_uses_gz_when_present(monkeypatch):
-    calls = fake_hub(monkeypatch, has_gz=True)
+def test_hub_uses_gz_when_present(monkeypatch, tmp_path):
+    calls = fake_hub(monkeypatch, tmp_path, has_gz=True)
     paths = resolve_bundle("base")
     assert paths["tokenizer"] == Path(f"/cache/base/{TOKENIZER_GZ}")
     assert f"base/{TOKENIZER}" not in calls

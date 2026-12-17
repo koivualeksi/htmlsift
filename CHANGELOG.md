@@ -6,6 +6,37 @@ All notable changes to htmlsift are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `page_members()` no longer pre-allocates `tok_idx` or `block_spans` lists and
+  builds contiguous per-block token ranges directly (`list(range(ti, j))`) with an
+  exact fallback for embedded special or zero-width tokens; `apply_cap()` returns
+  early without copying or renumbering when no block exceeds `cap`. Cuts
+  `page_members` latency by ~25–27% (p50 0.24 → 0.18 ms on 200 real pages, 0/200
+  output diffs). Output and model inputs are unchanged.
+- `collect_features()` now packs the 30 Group-A ancestor tags plus `has_link` (`<a>`)
+  into a single 31-bit integer mask per cached DOM element instead of allocating
+  `frozenset` objects and doing per-tag string dict lookups, and unpacks Group-A
+  columns in bulk via a 40 KiB 10-bit lookup table. Cuts `collect_features` latency
+  by ~23–28% (p50 0.41 → 0.29 ms on 200 real pages, 0/200 output diffs). Output and
+  model inputs are unchanged.
+- `output="text"` now renders the model's internal lines and marker-free plain text in a
+  single DOM walk, dropping the second `render_tree(plain=True)` pass and skipping
+  `line_pieces` allocation when `prune()` is not needed (`dedup=True` tracks lightweight
+  per-line flags instead). Cuts `output="text"` latency by ~13–15% on 1 CPU thread
+  (200 real pages, 0/200 output diffs across `text`, `dedup+drop_title`, `html`,
+  `markdown`, and `with_blocks`). Output and model inputs are unchanged.
+- Importing `htmlsift` and loading a cached or local bundle no longer imports
+  `huggingface_hub`. When every file for the pinned release is already in the local
+  Hugging Face cache (`HF_HUB_CACHE` / `HUGGINGFACE_HUB_CACHE` / `HF_HOME`),
+  `resolve_bundle()` reads it directly and only imports `huggingface_hub` if a file
+  needs to be downloaded. Cuts cold `import htmlsift` time on Linux from ~200 ms to
+  ~116 ms (and ~0.6 s on Windows). Output and model inputs are unchanged.
+
+### Fixed
+- `output="text"` no longer hits `RecursionError` or quadratic slowdown on deeply nested
+  inline tags (e.g. 250 unclosed `<b>` tags) because single-pass inline rendering walks
+  each wrap subtree once instead of twice.
+
 ## [0.4.1] - 2026-12-10
 
 ### Changed
