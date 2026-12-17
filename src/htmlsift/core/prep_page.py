@@ -28,18 +28,43 @@ def page_members(enc, blocks):
     """
     offsets = enc["offset_mapping"]
     special = enc["special_tokens_mask"]
-    tok_idx = [i for i in range(len(offsets)) if not special[i]]
+    n_tok = len(offsets)
     members = []
+    append_mem = members.append
     ti = 0
-    for bs, be in block_spans(blocks):
-        while ti < len(tok_idx) and offsets[tok_idx[ti]][1] <= bs:
+    pos = 0
+    for b in blocks:
+        bs = pos
+        be = pos + len(b)
+        pos = be + 1
+        while ti < n_tok and (special[ti] or offsets[ti][1] <= bs):
             ti += 1
-        j, mem = ti, []
-        while j < len(tok_idx) and offsets[tok_idx[j]][0] < be:
-            if offsets[tok_idx[j]][1] > bs:
-                mem.append(tok_idx[j])
+        j = ti
+        slow = False
+        while j < n_tok:
+            if special[j]:
+                slow = True
+                break
+            ts, te = offsets[j]
+            if ts >= be:
+                break
+            if te <= bs:
+                slow = True
+                break
             j += 1
-        members.append(mem)
+        if not slow:
+            append_mem([] if j == ti else list(range(ti, j)))
+            continue
+        mem = list(range(ti, j))
+        while j < n_tok:
+            if not special[j]:
+                ts, te = offsets[j]
+                if ts >= be:
+                    break
+                if te > bs:
+                    mem.append(j)
+            j += 1
+        append_mem(mem)
     return members
 
 
@@ -61,12 +86,16 @@ def apply_cap(ids, members, k):
     """Keep each block's first k member tokens, dropping the rest from the sequence
     -- a per-block width cap. Tokens belonging to no block (specials, the newline
     joins) are always kept. Members are renumbered onto the compacted ids."""
-    keep = np.ones(len(ids), dtype=bool)
+    drop = []
     for mem in members:
         if len(mem) > k:
-            keep[np.asarray(mem[k:], dtype=np.int64)] = False
-    newpos = np.cumsum(keep) - 1
-    return ids[keep], [[int(newpos[t]) for t in mem[:k]] for mem in members]
+            drop.extend(mem[k:])
+    if not drop:
+        return ids, members
+    keep = np.ones(len(ids), dtype=bool)
+    keep[np.asarray(drop, dtype=np.int64)] = False
+    newpos = (np.cumsum(keep) - 1).tolist()
+    return ids[keep], [[newpos[t] for t in mem[:k]] for mem in members]
 
 
 def prep_page(tok, blocks, window, stride=None, cap=0, feats=None, tid=None):
@@ -82,7 +111,7 @@ def prep_page(tok, blocks, window, stride=None, cap=0, feats=None, tid=None):
     enc = tok("\n".join(blocks), add_special_tokens=True,
               return_offsets_mapping=True, return_special_tokens_mask=True,
               return_tensors=None, truncation=False)
-    ids = np.array(enc["input_ids"], dtype=np.int64)
+    ids = np.asarray(enc["input_ids"], dtype=np.int64)
     members = page_members(enc, blocks)
     if cap:
         ids, members = apply_cap(ids, members, cap)
