@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from htmlsift.core.render import parse, render_tree
+from htmlsift.core.render import _render_extract, parse, render_tree
 
 DATA = Path(__file__).parent / "data"
 
@@ -39,6 +39,7 @@ CASES = [
     ("<ul><li>one</li><li>two</li></ul>", ["- one", "- two"]),
     ('<ol start="3"><li>three</li><li>four</li></ol>', ["3. three", "4. four"]),
     ("<ul><li>outer<ul><li>inner</li></ul></li></ul>", ["- outer", "  - inner"]),
+    ("<ul><li><h2>Heading in list</h2></li></ul>", ["Heading in list"]),
     ("<dl><dt>term</dt><dd>definition</dd></dl>", ["term", "    definition"]),
     ("<p>C# and #tag, 5 * 3 = 15, a|b and _x_</p>", ["C# and #tag, 5 * 3 = 15, a|b and _x_"]),
 ]
@@ -94,3 +95,20 @@ def test_markdown_render_keeps_table_syntax():
 def test_markdown_render_keeps_markers():
     lines, _ = render_tree(parse("<html><body><h1>T</h1><p><b>x</b></p></body></html>"))
     assert "# T" in lines and "**x**" in lines
+
+
+def test_deeply_nested_inline_tags_no_recursion_error():
+    html = "<html><body><p>" + "<b>" * 250 + "deep text" + "</p></body></html>"
+    root = parse(html)
+    md, plain, _, _, _ = _render_extract(root, plain=True, pieces=False)
+    assert [ln for ln in plain if ln.strip()] == ["deep text"]
+    assert len(plain) == len(md)
+
+
+@pytest.mark.parametrize("page", sorted(DATA.glob("*.html")), ids=lambda p: p.name)
+def test_single_pass_matches_separate_renders(page):
+    root = parse(page.read_text(encoding="utf-8"))
+    md, plain, src, pieces, _ = _render_extract(root, plain=True, pieces=False)
+    assert pieces is None
+    assert (md, src) == render_tree(root)
+    assert plain == render_tree(root, plain=True)[0]
