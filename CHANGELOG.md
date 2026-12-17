@@ -6,6 +6,14 @@ All notable changes to htmlsift are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Importing `htmlsift` and loading a cached or local bundle no longer imports
+  `huggingface_hub`. When every file for the pinned release is already in the local
+  Hugging Face cache (`HF_HUB_CACHE` / `HUGGINGFACE_HUB_CACHE` / `HF_HOME`),
+  `resolve_bundle()` reads it directly and only imports `huggingface_hub` if a file
+  needs to be downloaded. Cuts cold `import htmlsift` time on Linux from ~200 ms to
+  ~116 ms (and ~0.6 s on Windows). Output and model inputs are unchanged.
+
 ## [0.4.1] - 2026-12-10
 
 ### Changed
