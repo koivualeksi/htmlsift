@@ -7,6 +7,12 @@ All notable changes to htmlsift are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- `collect_features()` now packs the 30 Group-A ancestor tags plus `has_link` (`<a>`)
+  into a single 31-bit integer mask per cached DOM element instead of allocating
+  `frozenset` objects and doing per-tag string dict lookups, and unpacks Group-A
+  columns in bulk via a 40 KiB 10-bit lookup table. Cuts `collect_features` latency
+  by ~23–28% (p50 0.41 → 0.29 ms on 200 real pages, 0/200 output diffs). Output and
+  model inputs are unchanged.
 - `output="text"` now renders the model's internal lines and marker-free plain text in a
   single DOM walk, dropping the second `render_tree(plain=True)` pass and skipping
   `line_pieces` allocation when `prune()` is not needed (`dedup=True` tracks lightweight
