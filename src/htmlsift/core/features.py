@@ -44,7 +44,11 @@ FEATURE_NAMES = [name for g in ("A", "B", "C") for name in GROUPS[g]]
 ZSCORE_COLS = ["depth", "log_chars"]
 
 _ORDER = ("A", "B", "C")
-_VOCAB = set(TAG_VOCAB)
+_TAG_BIT = {t: 1 << i for i, t in enumerate(TAG_VOCAB)}
+_LINK_BIT = 1 << len(TAG_VOCAB)      # bit 30: <a> ancestor (Group B has_link)
+_A_MASK = _LINK_BIT - 1              # bits 0..29: Group A tag presence
+_CHAIN_BIT = {**_TAG_BIT, "a": _LINK_BIT}
+_CHUNK_LUT = ((np.arange(1024)[:, None] >> np.arange(10)) & 1).astype(np.float32)
 
 
 def collect_features(lines, line_src, groups=_ORDER):
@@ -53,56 +57,79 @@ def collect_features(lines, line_src, groups=_ORDER):
     order; only those groups are computed, so a text-only arm passes groups=() and
     pays nothing. The ancestor chain of each element is cached and shared across
     blocks (below)."""
-    groups = [g for g in _ORDER if g in groups]
-    cols = [c for g in groups for c in GROUPS[g]]
-    col = {c: i for i, c in enumerate(cols)}
+    need_a = "A" in groups
+    need_b = "B" in groups
+    need_c = "C" in groups
+    n_a = len(TAG_VOCAB) if need_a else 0
+    b_off = n_a
+    c_off = b_off + (2 if need_b else 0)
+    n_cols = c_off + (1 if need_c else 0)
     blocks = [(ln, src) for ln, src in zip(lines, line_src, strict=True) if ln.strip()]
-    out = np.zeros((len(blocks), len(cols)), dtype=np.float32)
-    need_a, need_b, need_c = "A" in groups, "B" in groups, "C" in groups
+    n = len(blocks)
+    if not n or n_cols == 0:
+        return np.zeros((n, n_cols), dtype=np.float32)
 
-    # element -> (vocab tags, depth, link) for its ancestor-or-self chain, computed
-    # once and reused. Every block re-reaches the same container chain to root, so
-    # caching collapses that repetition: the walk stops at the first cached ancestor.
+    # element -> (31-bit mask, depth) for its ancestor-or-self chain, computed once
+    # and reused. Bits 0..29 track TAG_VOCAB (Group A) and bit 30 tracks <a> (Group B
+    # has_link). Every block re-reaches the same container chain to root, so caching
+    # collapses that repetition: the walk stops at the first cached ancestor.
     # Keyed by the element object -- the cache holds the reference, which keeps the
     # lxml proxy (and thus its identity) stable for the call.
     chain = {}
+    chain_get = chain.get
+    tag_bit = _CHAIN_BIT.get
+    amasks = [] if need_a else None
+    depths = [] if need_b else None
+    links = [] if need_b else None
+    logs = [] if need_c else None
 
-    def chain_info(e):
-        stack = []
-        node = e
-        while node is not None and isinstance(node.tag, str) and node not in chain:
-            stack.append(node)
-            node = node.getparent()
-        if node is not None and isinstance(node.tag, str):
-            tags, depth, link = chain[node]
-        else:
-            tags, depth, link = frozenset(), 0, False
-        for nd in reversed(stack):                     # fold from cached base to e
-            t = nd.tag
-            if need_a and t in _VOCAB and t not in tags:
-                tags = tags | {t}
-            depth += 1
-            link = link or t == "a"
-            chain[nd] = (tags, depth, link)
-        return tags, depth, link
-
-    for bi, (text, src) in enumerate(blocks):
+    for text, src in blocks:
         if need_a or need_b:
-            btags, depth_sum, n_src, has_link = set(), 0, 0, False
+            bmask = depth_sum = 0
             for e in src:
-                et, ed, el = chain_info(e)
-                btags |= et
+                hit = chain_get(e)
+                if hit is None:
+                    if e is None or not isinstance(e.tag, str):
+                        em, ed = 0, 0
+                    else:
+                        stack = [e]
+                        node = e.getparent()
+                        hit = None
+                        while node is not None and isinstance(node.tag, str):
+                            hit = chain_get(node)
+                            if hit is not None:
+                                break
+                            stack.append(node)
+                            node = node.getparent()
+                        em, ed = hit if hit is not None else (0, 0)
+                        for nd in reversed(stack):   # fold from cached base to e
+                            em |= tag_bit(nd.tag, 0)
+                            ed += 1
+                            chain[nd] = (em, ed)
+                else:
+                    em, ed = hit
+                bmask |= em
                 depth_sum += ed
-                n_src += 1
-                has_link = has_link or el
             if need_a:
-                for t in btags:
-                    out[bi, col[f"tag_{t}"]] = 1.0
+                amasks.append(bmask & _A_MASK)
             if need_b:
-                out[bi, col["depth"]] = depth_sum / n_src if n_src else 0.0
-                out[bi, col["has_link"]] = float(has_link)
+                n_src = len(src)
+                depths.append(depth_sum / n_src if n_src else 0.0)
+                links.append(1.0 if (bmask & _LINK_BIT) else 0.0)
         if need_c:
-            out[bi, col["log_chars"]] = math.log1p(len(text))
+            logs.append(math.log1p(len(text)))
+
+    out = np.empty((n, n_cols), dtype=np.float32)
+    if need_a:
+        m = np.array(amasks, dtype=np.int32)
+        for lo in range(0, n_a, 10):
+            hi = min(lo + 10, n_a)
+            out[:, lo:hi] = _CHUNK_LUT[(m >> lo) & 0x3FF, :hi - lo]
+    if need_b:
+        out[:, b_off] = depths
+        out[:, b_off + 1] = links
+    if need_c:
+        out[:, c_off] = logs
     return out
 
 
