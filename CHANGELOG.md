@@ -7,12 +7,23 @@ All notable changes to htmlsift are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- `output="text"` now renders the model's internal lines and marker-free plain text in a
+  single DOM walk, dropping the second `render_tree(plain=True)` pass and skipping
+  `line_pieces` allocation when `prune()` is not needed (`dedup=True` tracks lightweight
+  per-line flags instead). Cuts `output="text"` latency by ~13–15% on 1 CPU thread
+  (200 real pages, 0/200 output diffs across `text`, `dedup+drop_title`, `html`,
+  `markdown`, and `with_blocks`). Output and model inputs are unchanged.
 - Importing `htmlsift` and loading a cached or local bundle no longer imports
   `huggingface_hub`. When every file for the pinned release is already in the local
   Hugging Face cache (`HF_HUB_CACHE` / `HUGGINGFACE_HUB_CACHE` / `HF_HOME`),
   `resolve_bundle()` reads it directly and only imports `huggingface_hub` if a file
   needs to be downloaded. Cuts cold `import htmlsift` time on Linux from ~200 ms to
   ~116 ms (and ~0.6 s on Windows). Output and model inputs are unchanged.
+
+### Fixed
+- `output="text"` no longer hits `RecursionError` or quadratic slowdown on deeply nested
+  inline tags (e.g. 250 unclosed `<b>` tags) because single-pass inline rendering walks
+  each wrap subtree once instead of twice.
 
 ## [0.4.1] - 2026-12-10
 
