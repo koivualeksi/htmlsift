@@ -1,17 +1,25 @@
 """Manifest / artifacts unit tests (no bundle): manifest parsing, z-score tuple assembly,
-and local bundle path resolution."""
+and local / cached bundle path resolution."""
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
-from htmlsift import loader
+from htmlsift import _artifacts, loader
 from htmlsift._artifacts import (
+    BUNDLE_FILES,
     HEAD,
     HEAD_BWD,
     HEAD_FWD,
+    REPO,
+    REVISION,
     TABLE,
     TABLE_Q,
     TABLE_SCALE,
+    TOKENIZER,
+    TOKENIZER_GZ,
     Manifest,
     resolve_bundle,
 )
@@ -79,3 +87,66 @@ def test_load_model_passes_layout_to_load_mini(monkeypatch, tmp_path, npy):
                           (tmp_path / HEAD_FWD, tmp_path / HEAD_BWD))]
     else:
         assert calls == [(tmp_path / TABLE, tmp_path / HEAD)]
+
+
+def _populate_snapshot(hub_dir, mode, *, gz=True):
+    snap = hub_dir / f"models--{REPO.replace('/', '--')}" / "snapshots" / REVISION / mode
+    snap.mkdir(parents=True)
+    for k, fn in BUNDLE_FILES[mode].items():
+        if k != "tokenizer":
+            (snap / fn).write_bytes(b"")
+    (snap / (TOKENIZER_GZ if gz else TOKENIZER)).write_bytes(b"")
+    return snap
+
+
+@pytest.mark.parametrize("env_var, subdir", [
+    ("HF_HUB_CACHE", ""),
+    ("HF_HOME", "hub"),
+])
+@pytest.mark.parametrize("gz", [True, False])
+def test_resolve_bundle_warm_cache_skips_download(monkeypatch, tmp_path, env_var, subdir, gz):
+    for k in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_HOME"):
+        monkeypatch.delenv(k, raising=False)
+    hub_dir = tmp_path / subdir if subdir else tmp_path
+    snap = _populate_snapshot(hub_dir, "mini", gz=gz)
+    monkeypatch.setenv(env_var, str(tmp_path))
+    monkeypatch.setattr(_artifacts, "_hf_download",
+                        lambda *a, **kw: pytest.fail("should not download when cache is warm"))
+    paths = resolve_bundle("mini")
+    assert paths["manifest"] == snap / "manifest.json"
+    assert paths["tokenizer"] == snap / (TOKENIZER_GZ if gz else TOKENIZER)
+
+
+def test_resolve_bundle_partial_cache_falls_back_to_download(monkeypatch, tmp_path):
+    snap = _populate_snapshot(tmp_path, "mini", gz=True)
+    (snap / TABLE_Q).unlink()
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    calls = []
+
+    def fake_download(repo, filename, revision=None):
+        calls.append(filename)
+        return str(tmp_path / filename)
+
+    monkeypatch.setattr(_artifacts, "_hf_download", fake_download)
+    resolve_bundle("mini")
+    assert f"mini/{TABLE_Q}" in calls
+
+
+def test_warm_cache_and_local_dir_do_not_import_huggingface_hub(tmp_path):
+    hub_dir = tmp_path / "hub"
+    snap = _populate_snapshot(hub_dir, "mini", gz=True)
+    env = os.environ.copy()
+    env["HF_HUB_CACHE"] = str(hub_dir)
+    env.pop("HUGGINGFACE_HUB_CACHE", None)
+    env.pop("HF_HOME", None)
+    pkg_root = str(_artifacts.__file__).rsplit("htmlsift", 1)[0]
+    env["PYTHONPATH"] = pkg_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    code = (
+        "import sys, htmlsift; "
+        "from htmlsift._artifacts import resolve_bundle; "
+        "resolve_bundle('mini'); "
+        f"resolve_bundle('mini', local_dir={str(snap)!r}); "
+        "assert 'huggingface_hub' not in sys.modules"
+    )
+    res = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
