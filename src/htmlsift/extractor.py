@@ -17,7 +17,7 @@ from ._sanitize import sanitize
 from ._title import find_title, norm
 from .core.prep_page import prep_page
 from .core.prune import prune
-from .core.render import parse, render_tree
+from .core.render import FLAG_PRE, FLAG_ROW, _render_extract, parse, render_tree
 from .loader import load_model
 
 THRESHOLD = 0.5
@@ -71,15 +71,12 @@ def _page_bytes(html):
     return len(html)
 
 
-def _plain_text(root, block_line, n_lines, probs, threshold=THRESHOLD):
-    """The selected blocks as plain text, from a marker-free render of the same tree."""
-    sel = [i for i, p in zip(block_line, probs, strict=True) if p > threshold]
-    if not sel:
-        return ""
-    plain, _ = render_tree(root, plain=True)
-    if len(plain) != n_lines:
-        raise RuntimeError(f"plain render has {len(plain)} lines, model render {n_lines}")
-    return "\n".join(s for s in (plain[i].rstrip() for i in sel) if _visible(s))
+def _plain_text(block_plain, probs, threshold=THRESHOLD):
+    """The selected blocks as plain text, from the single-pass plain render."""
+    return "\n".join(
+        s for ln, p in zip(block_plain, probs, strict=True)
+        if p > threshold and _visible(s := ln.rstrip())
+    )
 
 
 def _drop_title(root, blocks, block_src, probs, threshold=THRESHOLD):
@@ -95,12 +92,7 @@ def _drop_title(root, blocks, block_src, probs, threshold=THRESHOLD):
     return probs
 
 
-def _is_row(pieces):
-    """True if the line is a data-table row."""
-    return any(p[1] == "whole" and p[0].tag == "tr" for p in pieces)
-
-
-def _dedup(blocks, block_pieces, probs, threshold=THRESHOLD):
+def _dedup(blocks, block_flags, probs, threshold=THRESHOLD):
     """probs with repeats deselected, lines compared after norm(): a selected line that
     repeats an earlier selected one of DEDUP_CHARS or more, or the selected line with text
     just before it. Lines with no letters or digits are passed over. Lines in a pre are
@@ -108,14 +100,14 @@ def _dedup(blocks, block_pieces, probs, threshold=THRESHOLD):
     before it, and no line as a repeat of a row."""
     probs, seen, prev = probs.copy(), set(), None
     for k in np.flatnonzero(probs > threshold):
-        pieces = block_pieces[k]
-        if any(p[1] == "pre" for p in pieces):
+        flags = block_flags[k]
+        if flags & FLAG_PRE:
             prev = None
             continue
         key = norm(blocks[k])
         if not key:
             continue
-        row = _is_row(pieces)
+        row = bool(flags & FLAG_ROW)
         if (key == prev and not row) or (len(key) >= DEDUP_CHARS and key in seen):
             probs[k] = 0.0
         if len(key) >= DEDUP_CHARS:
@@ -181,16 +173,18 @@ class Extractor:
             size = _page_bytes(html)
             if size > max_bytes:
                 raise PageTooLarge(size, max_bytes)
-        (root, blocks, block_src, block_pieces, block_line, n_lines,
-         probs) = self._predict(html, encoding)
+        need_plain = not with_blocks and output == "text"
+        need_pieces = not with_blocks and output != "text"
+        (root, blocks, block_plain, block_src, block_pieces, block_flags,
+         probs) = self._predict(html, encoding, need_plain=need_plain, need_pieces=need_pieces)
         if with_blocks:
             return blocks, probs
         if drop_title:
             probs = _drop_title(root, blocks, block_src, probs, threshold)
         if dedup:
-            probs = _dedup(blocks, block_pieces, probs, threshold)
+            probs = _dedup(blocks, block_flags, probs, threshold)
         if output == "text":
-            return _plain_text(root, block_line, n_lines, probs, threshold)
+            return _plain_text(block_plain, probs, threshold)
         selected = set(np.flatnonzero(probs > threshold).tolist())
         if not selected:
             return ""
@@ -204,34 +198,39 @@ class Extractor:
         lines, _ = render_tree(root, links=True)
         return "\n".join(lines).strip("\n")
 
-    def _predict(self, html, encoding=None):
-        """html -> (root, blocks, block_src, block_pieces, block_line, n_lines, probs).
-        blocks are the rstripped non-empty render lines; block_src[i] the DOM elements
-        behind block i; block_pieces[i] the exact parts of them it holds; block_line[i] its
-        index among the n_lines render lines. Empty page, or one that parses to no element
-        -> (None, [], [], [], [], 0, empty array)."""
+    def _predict(self, html, encoding=None, *, need_plain=False, need_pieces=False):
+        """html -> (root, blocks, block_plain, block_src, block_pieces, block_flags, probs).
+        blocks are the rstripped non-empty render lines; block_plain[i] the matching
+        marker-free line (when need_plain); block_src[i] the DOM elements behind block i;
+        block_pieces[i] the exact parts of them it holds (when need_pieces); block_flags[i]
+        the per-line bitflags (FLAG_PRE / FLAG_ROW). Empty page, or one that parses to no
+        element -> (None, [], [], [], [], [], empty array)."""
         empty = np.empty(0, dtype=np.float32)
         html = prepare_input(html, encoding)
         if not html or not html.strip():
-            return None, [], [], [], [], 0, empty
+            return None, [], [], [], [], [], empty
         try:
             root = parse(html)
         except etree.ParserError:   # no elements: only comments, doctype, PIs, NULs
-            return None, [], [], [], [], 0, empty
-        lines, line_src, line_pieces = render_tree(root, pieces=True)
-        blocks, block_src, block_pieces, block_line = [], [], [], []
-        for i, (ln, src, pieces) in enumerate(zip(lines, line_src, line_pieces, strict=True)):
+            return None, [], [], [], [], [], empty
+        lines, plines, line_src, line_pieces, line_flags = _render_extract(
+            root, plain=need_plain, pieces=need_pieces)
+        blocks, block_plain, block_src, block_pieces, block_flags = [], [], [], [], []
+        for i, ln in enumerate(lines):
             if ln.strip():
                 blocks.append(ln.rstrip())
-                block_src.append(src)
-                block_pieces.append(pieces)
-                block_line.append(i)
+                if need_plain:
+                    block_plain.append(plines[i])
+                block_src.append(line_src[i])
+                if need_pieces:
+                    block_pieces.append(line_pieces[i])
+                block_flags.append(line_flags[i])
         if not blocks:
-            return root, [], [], [], [], len(lines), empty
+            return root, [], [], [], [], [], empty
         feats = self.model.features(lines, line_src)          # on RAW lines
         page = prep_page(self.model.tok, blocks, self.model.window,
                          cap=self.model.cap, feats=feats)
-        return (root, blocks, block_src, block_pieces, block_line, len(lines),
+        return (root, blocks, block_plain, block_src, block_pieces, block_flags,
                 self.model.infer_fn(page))
 
 
