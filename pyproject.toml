@@ -37,6 +37,7 @@ full = ["torch>=2.7.1", "transformers>=5.1,<6"] # unlocks the base 311m model
 [project.urls]
 Repository = "https://github.com/koivualeksi/htmlsift"
 Research = "https://github.com/koivualeksi/htmlsift-research"
+"Policy note" = "https://koivualeksi.github.io/blog/main-content-is-a-policy/"
 "Model weights" = "https://huggingface.co/koivualeksi/htmlsift-release"
 Issues = "https://github.com/koivualeksi/htmlsift/issues"
 

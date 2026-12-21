@@ -6,7 +6,7 @@
 [![HF model](https://img.shields.io/badge/%F0%9F%A4%97%20model-htmlsift--release-yellow)](https://huggingface.co/koivualeksi/htmlsift-release)
 [![HF Space](https://img.shields.io/badge/%F0%9F%A4%97%20Space-try%20it-blue)](https://huggingface.co/spaces/koivualeksi/htmlsift)
 
-### Annotation is a policy.
+### Main content is a policy.
 
 Main-content extraction and boilerplate removal for web pages: raw HTML in, clean text, HTML or
 markdown out, with nav, ads, cookie banners and footers stripped. Built for LLM pretraining
@@ -34,6 +34,10 @@ https://huggingface.co/spaces/koivualeksi/htmlsift
 
 Full documentation, diagrams, and per-benchmark breakdowns:
 https://github.com/koivualeksi/htmlsift
+
+Research notes:
+- [Fast ML HTML Extraction on CPU: Testing htmlsift in FineWeb & NeMo Curator](https://koivualeksi.github.io/blog/htmlsift-pipelines/)
+- [Main Content Is a Policy: Why HTML Benchmarks and Pre-Training Pipelines Disagree](https://koivualeksi.github.io/blog/main-content-is-a-policy/)
 
 ## Quick start
 
