@@ -6,8 +6,9 @@
 [![HF model](https://img.shields.io/badge/%F0%9F%A4%97%20model-htmlsift--release-yellow)](https://huggingface.co/koivualeksi/htmlsift-release)
 [![HF Space](https://img.shields.io/badge/%F0%9F%A4%97%20Space-try%20it-blue)](https://huggingface.co/spaces/koivualeksi/htmlsift)
 [![Blog](https://img.shields.io/badge/blog-FineWeb%20%26%20NeMo%20Curator-orange)](https://koivualeksi.github.io/blog/htmlsift-pipelines/)
+[![Policy note](https://img.shields.io/badge/note-Main%20Content%20Is%20a%20Policy-orange)](https://koivualeksi.github.io/blog/main-content-is-a-policy/)
 
-### Annotation is a policy.
+### Main content is a policy.
 
 Main-content extraction and boilerplate removal for web pages: raw HTML in, clean text, HTML or
 markdown out, with nav, ads, cookie banners and footers stripped. Built for LLM pretraining
@@ -32,9 +33,9 @@ Compare `htmlsift mini` side-by-side against `trafilatura`, `readability`, and `
 pre-selected pages or paste your own HTML in the browser:
 [htmlsift on Hugging Face Spaces](https://huggingface.co/spaces/koivualeksi/htmlsift).
 
-Read the full pipeline benchmark writeup:  
-[Fast ML HTML Extraction on CPU: Testing htmlsift in FineWeb & NeMo Curator](https://koivualeksi.github.io/blog/htmlsift-pipelines/)
-([Colab reproductions](https://github.com/koivualeksi/htmlsift-pipelines)).
+Read the writeups:
+- [Fast ML HTML Extraction on CPU: Testing htmlsift in FineWeb & NeMo Curator](https://koivualeksi.github.io/blog/htmlsift-pipelines/) ([Colab reproductions](https://github.com/koivualeksi/htmlsift-pipelines))
+- [Main Content Is a Policy: Why HTML Benchmarks and Pre-Training Pipelines Disagree](https://koivualeksi.github.io/blog/main-content-is-a-policy/) — 3-way ablation (`n = 1,497`) across WMB, Neutral, and WCXB showing why benchmarks split by 4–10 F1 points and why Datatrove and NeMo Curator invert extractor rankings
 
 ## Quick start
 
@@ -540,7 +541,7 @@ text processing section:
 </details>
 
 <details>
-<summary><b>Annotation is a policy</b></summary>
+<summary><b>Main content is a policy</b></summary>
 
 htmlsift learns what counts as main content from its training labels. Because benchmarks
 disagree on boundary cases (page titles, author bios, comment sections, related links), a
@@ -551,7 +552,7 @@ model fitted to one benchmark wins there and pays for it on the others. For exam
 it scores strongly zero-shot across both WMB and WCXB. When your own pipeline needs a specific
 policy, fine-tuning on 50–100 labelled pages shifts the model to match it.
 
-For more details, see [htmlsift-research](https://github.com/koivualeksi/htmlsift-research).
+For more details, see [Main Content Is a Policy](https://koivualeksi.github.io/blog/main-content-is-a-policy/) and [htmlsift-research](https://github.com/koivualeksi/htmlsift-research).
 
 </details>
 
