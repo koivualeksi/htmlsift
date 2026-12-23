@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 from huggingface_hub.utils import LocalEntryNotFoundError
 from tokenizers import Tokenizer
-from tokenizers.models import WordLevel
+from tokenizers.models import BPE, WordLevel
 from tokenizers.pre_tokenizers import Whitespace
+from tokenizers.processors import TemplateProcessing
 
 from htmlsift import _artifacts
 from htmlsift._artifacts import TOKENIZER, TOKENIZER_GZ, resolve_bundle
@@ -81,3 +82,42 @@ def test_hub_uses_gz_when_present(monkeypatch, tmp_path):
     assert paths["tokenizer"] == Path(f"/cache/base/{TOKENIZER_GZ}")
     assert f"base/{TOKENIZER}" not in calls
     assert len(calls) == len(set(calls)) == 4
+
+
+def test_bpe_fast_load_matches_from_buffer(tmp_path):
+    vocab = {"<unk>": 0, "<bos>": 1, "a": 2, "b": 3, "c": 4, "ab": 5, "abc": 6}
+    merges = [("a", "b"), ("ab", "c")]
+    tk = Tokenizer(BPE(vocab, merges, unk_token="<unk>", fuse_unk=True))
+    tk.pre_tokenizer = Whitespace()
+    tk.add_special_tokens(["<unk>", "<bos>"])
+    tk.post_processor = TemplateProcessing(
+        single="<bos> $A", special_tokens=[("<bos>", 1)],
+    )
+    plain = tmp_path / TOKENIZER
+    tk.save(str(plain))
+    ref = FastTokenizer(Tokenizer.from_file(str(plain)))
+    fast = FastTokenizer.from_file(plain)
+    for text in ("abc ab a zzz", "a b c", ""):
+        assert fast(text) == ref(text)
+
+
+def test_bpe_fast_load_preserves_noncontiguous_added_tokens(tmp_path):
+    """Non-contiguous added_tokens (like Granite's \\t at id 255968) must keep their
+    original vocab IDs rather than being renumbered from the first gap."""
+    from tokenizers import AddedToken
+
+    vocab = {"<unk>": 0, "<bos>": 1, "a": 2, "b": 3, "ab": 4, "\t": 5}
+    merges = [("a", "b")]
+    tk = Tokenizer(BPE(vocab, merges, unk_token="<unk>", fuse_unk=True))
+    tk.pre_tokenizer = Whitespace()
+    tk.add_special_tokens(["<unk>", "<bos>"])
+    tk.add_tokens([AddedToken("\t", normalized=False)])
+    plain = tmp_path / TOKENIZER
+    tk.save(str(plain))
+
+    ref_tk = Tokenizer.from_file(str(plain))
+    fast = FastTokenizer.from_file(plain)
+    assert fast._tk.get_vocab() == ref_tk.get_vocab()
+    assert fast._tk.id_to_token(2) == "a"
+    assert fast._tk.id_to_token(5) == "\t"
+    assert fast("a\tab") == FastTokenizer(ref_tk)("a\tab")
