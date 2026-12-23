@@ -16,13 +16,12 @@ The default **`mini`** model is a **4.7 MB** pure-NumPy line classifier (`int4` 
 DOM `StructNet` + BiGRU) running on CPU with **no PyTorch or ONNX Runtime dependency**
 (Apache-2.0, ~80 MB RSS after load, ~42 pages/s on 1 vCPU). Compared against `trafilatura` out of the box:
 
-- **Pretraining yield (30,000 fresh Common Crawl pages, FineWeb stack):** **+21.9%** retained
-  tokens (8k-capped), **+9.7%** DCLM-passing tokens, **+13.4%** FineWeb-Edu ≥ 3 tokens, at
-  **28% lower median latency**. All token gains hold after MinHash deduplication, with 3x fewer
-  near-duplicates dropped (0.59% vs 2.03%).
+- **Pretraining yield (30,000 fresh Common Crawl pages, 8k-capped tokens):**
+  - **NVIDIA NeMo Curator 1.4.0:** **1.35× faster** than `trafilatura` (`173.1s` vs `232.8s`), **65.2%** English filter survival, **+11.9%\*** DCLM tokens, `+8.0%` FineWeb-Edu ≥ 3, **+8.1%\*** non-English retained tokens (**+5.5%\*** `medu3`).
+  - **Hugging Face `datatrove` (FineWeb / FineWeb-2):** **1.60× faster** than `trafilatura` (`34.0` vs `54.2 ms/doc`), **+16.0%\*** English deduped tokens (**+10.0%\*** DCLM, `+3.1%` Edu ≥ 3), **+15.0%\*** FineWeb-2 non-English tokens (`hq_plus` `+4.9%`, `medu3` `+1.5%`, `mdclm` **+52.8%\***).
 - **Zero-shot accuracy across public benchmarks (vs. `trafilatura 2.4.0` / benchmark leaderboards):**
-  **+12.3 ROUGE-5** (+20.6 vs. WMB paper) on WebMainBench (7,809 pages), **+3.1 F1** (+6.2 vs.
-  leaderboard) on WCXB Dev, **+0.4 F1** (+3.5 vs. leaderboard) on WCXB Test, and **+3.1 ROUGE-L**
+  **+13.1 ROUGE-5** (+21.4 vs. WMB paper) on WebMainBench (7,809 pages), **+4.0 F1** (+7.2 vs.
+  leaderboard) on WCXB Dev, **+2.6 F1** (+5.7 vs. leaderboard) on WCXB Test, and **+6.8 ROUGE-L**
   on DAnIEL (5 languages).
 - **Retrainable to your own policy:** Public benchmarks disagree on boundary cases (titles,
   comments, sidebars, product specs). Because htmlsift learns the keep/drop decision from
@@ -67,49 +66,47 @@ benchmark below is zero-shot:
 Training scripts and evaluation harnesses live in
 [htmlsift-research](https://github.com/koivualeksi/htmlsift-research).
 
-## Pretraining pipeline yield (FineWeb / `datatrove`)
+## Pretraining pipeline yield (FineWeb & NeMo Curator)
 
-Across **30,000 random eligible pages** from 20 fresh `CC-MAIN-2026-43` Common Crawl WARCs
-(1,500 pages/WARC), comparing `htmlsift mini` (`output="text", dedup=True, drop_title=True`)
-against `datatrove`'s `Trafilatura(favour_precision=True)` through the full FineWeb filter stack
-(`LanguageFilter` -> `GopherRepetition` -> `GopherQuality` -> `C4` -> `FineWebQuality`) plus
-DCLM and FineWeb-Edu scoring (GPT-2 tokens; 95% CIs from 5,000 WARC-clustered bootstrap
-replicates):
+Across **30,000 fresh pages** from 20 `CC-MAIN-2026-43` Common Crawl WARCs (1,500 pages/WARC),
+comparing `htmlsift mini` (`0.5.0`, `output="text", dedup=True, drop_title=True`) in unmodified
+**NVIDIA NeMo Curator 1.4.0** (4-way, 6 vCPU Ray) and **Hugging Face `datatrove`** (FineWeb &
+FineWeb-2, 6 workers) pipelines (8,192-capped tokens per 1,000 pages; `*` marks 95% WARC-clustered
+bootstrap CIs excluding 0):
 
-| metric (per 1,000 pages) | `htmlsift mini` (0.4.0) | `trafilatura` | rel Δ [95% CI] |
-|---|---:|---:|---|
-| Kept docs | 140.5 | 145.8 | -3.7% [-5.5%, -1.8%] |
-| Retained tokens (8,192-capped) | **141,117** | 115,725 | **+21.9%** [+18.6%, +25.5%] |
-| Retained tokens (uncapped) | **157,313** | 117,060 | **+34.4%** [+24.1%, +46.4%] |
-| DCLM-passing tokens (8,192-capped) | **47,116** | 42,951 | **+9.7%** [+3.5%, +16.7%] |
-| FineWeb-Edu ≥ 3 tokens (8,192-capped) | **11,937** | 10,530 | **+13.4%** [+2.2%, +24.3%] |
-| FineWeb-Edu ≥ 3 share of kept docs | **6.17%** | 6.13% | +0.7% [-6.9%, +8.7%] |
-| Median extractor latency | **34.2 ms/pg** | 47.8 ms/pg | **-28%** |
-
-Uncapped classifier-passing gains are larger (+20.3% DCLM, +54.6% FineWeb-Edu). After FineWeb's
-`datatrove` MinHash LSH dedup (5-gram, 14×8) over the kept docs, all gains hold (**+21.8%**
-retained, **+9.1%** DCLM, **+13.4%** FineWeb-Edu capped), with `mini` dropping fewer
-near-duplicates than `trafilatura` (0.59% vs 2.03%).
+| pipeline & split | metric (8k-capped) | `htmlsift mini` (0.5.0) | `trafilatura` | rel Δ [95% CI] |
+|---|---|---:|---:|---|
+| **NeMo Curator EN** | Wall time (30k pages) | **173.1 s** | 232.8 s | **1.35× faster** |
+| **NeMo Curator EN** | Retained tokens | **135,677** | 124,554 | **+8.9%\*** [+6.2%, +11.8%] |
+| **NeMo Curator EN** | `dclm` tokens | **56,284** | 50,293 | **+11.9%\*** [+8.6%, +15.7%] |
+| **NeMo Curator EN** | `edu3` tokens | **11,729** | 10,864 | +8.0% [-0.6%, +18.2%] |
+| **NeMo Curator Non-EN** | Retained / `medu3` tokens | **173,119** / **18,229** | 160,133 / 17,276 | **+8.1%\*** / **+5.5%\*** |
+| **`datatrove` FineWeb EN** | Extraction mean | **33.95 ms/doc** | 54.16 ms/doc | **1.60× faster** |
+| **`datatrove` FineWeb EN** | `deduped` pool tokens | **131,837** | 113,611 | **+16.0%\*** [+12.3%, +19.9%] |
+| **`datatrove` FineWeb EN** | `dclm` / `edu3` tokens | **48,053** / **11,212** | 43,700 / 10,876 | **+10.0%\*** / +3.1% |
+| **`datatrove` FineWeb-2 Non-EN** | `fw2_final` pool tokens | **226,841** | 197,271 | **+15.0%\*** [+13.4%, +16.7%] |
+| **`datatrove` FineWeb-2 Non-EN** | `hq_plus` / `medu3` / `mdclm` | **25,058** / **17,626** / **8,995** | 23,892 / 17,364 / 5,886 | +4.9% / +1.5% / **+52.8%\*** |
 
 ## Benchmarks (zero-shot)
 
-`0.4.0` was trained without seeing WebMainBench (WMB), WCXB, or DAnIEL. Every score below is
-zero-shot out of the box with default settings, measured on Linux with lxml 6 (libxml2 2.14, the
-parser the models were trained on):
+Both `0.5.0 mini` and `base` (`0.4.0`, unchanged) were trained without seeing WebMainBench (WMB),
+WCXB, or DAnIEL. Every score below is zero-shot out of the box with default settings, measured on
+Linux with lxml 6 (libxml2 2.14, the parser the models were trained on):
 
-| benchmark | `htmlsift base` (GPU) | `htmlsift mini` (CPU) | `trafilatura` (board) | `trafilatura 2.4.0` | best CPU heuristic | best GPU LLM |
+| benchmark | `htmlsift base` (GPU) | `htmlsift mini` (0.5.0, CPU) | `trafilatura` (board) | `trafilatura 2.4.0` | best CPU heuristic | best GPU LLM |
 |---|---:|---:|---:|---:|---|---|
-| **WMB 7,809** (ROUGE-5) | **0.8650** | **0.8461** | 0.6402 | 0.7234 | `trafilatura 2.4.0` 0.7234 | `Dripper 0.6B` 0.8779 |
-| **WMB 545** (fine-grained) | **0.6544** | **0.6322** | 0.4013 | 0.4821 | `magic-html` 0.4996 | `MinerU-HTML 0.6B` 0.8256 |
-| **WCXB Dev** (F1, 1,497) | **0.8549** | **0.8526** | 0.791 | 0.8221 | `rs-trafilatura` 0.859 | `MinerU-HTML 0.6B` 0.827 |
-| **WCXB Test** (F1, 511) | **0.8736** | **0.8680** | 0.833 | 0.8643 | `rs-trafilatura` 0.893 | — |
-| **DAnIEL** (ROUGE-L, 5 langs) | **0.8615** | **0.8576** | 0.8255 | 0.8268 | `readability` 0.8904 | — |
+| **WMB 7,809** (ROUGE-5) | **0.8650** | **0.8542** | 0.6402 | 0.7234 | `trafilatura 2.4.0` 0.7234 | `Dripper 0.6B` 0.8779 |
+| **WMB 545** (fine-grained) | **0.6544** | **0.6577** | 0.4013 | 0.4821 | `magic-html` 0.4996 | `MinerU-HTML 0.6B` 0.8256 |
+| **WCXB Dev** (F1, 1,497) | **0.8549** | **0.8625** | 0.791 | 0.8221 | `rs-trafilatura` 0.859 | `MinerU-HTML 0.6B` 0.827 |
+| **WCXB Test** (F1, 511) | **0.8736** | **0.8903** | 0.833 | 0.8643 | `rs-trafilatura` 0.893 | — |
+| **DAnIEL** (ROUGE-L, 5 langs) | **0.8615** | **0.8951** | 0.8255 | 0.8268 | `readability` 0.8904 | — |
 
 The `best CPU heuristic` column changes on every benchmark because each heuristic hard-codes one
-policy. Zero-shot on CPU, `mini` beats `trafilatura 2.4.0` on every board, leads every CPU
-heuristic on WebMainBench by 12–22 points (within 3.2 points of the 0.6B GPU model Dripper;
-`base` closes that gap to 1.3 points), and sits within 0.4–0.6 points of `rs-trafilatura` on WCXB
-Dev while ahead of `MinerU-HTML 0.6B` and `ReaderLM-v2 1.5B`.
+policy. Zero-shot on CPU, `0.5.0 mini` beats `trafilatura 2.4.0` on every board, leads every CPU
+heuristic on WebMainBench by 13–23 points (within 2.4 points of the 0.6B GPU model Dripper;
+`base` closes that gap to 1.3 points), clears `rs-trafilatura` on WCXB Dev (`0.8625` vs `0.859`,
+within 0.3 points on Test) while ahead of `MinerU-HTML 0.6B` and `ReaderLM-v2 1.5B`, and clears
+`readability` on DAnIEL (`0.8951` vs `0.8904`).
 
 ## Speed and memory
 
