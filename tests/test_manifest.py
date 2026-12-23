@@ -15,8 +15,11 @@ from htmlsift._artifacts import (
     HEAD_FWD,
     REPO,
     REVISION,
+    STRUCT_ONNX,
     TABLE,
+    TABLE_MIN,
     TABLE_Q,
+    TABLE_Q4,
     TABLE_SCALE,
     TOKENIZER,
     TOKENIZER_GZ,
@@ -72,8 +75,56 @@ def test_resolve_bundle_local_dir_npy(tmp_path):
     assert (mini["head_fwd"], mini["head_bwd"]) == (tmp_path / HEAD_FWD, tmp_path / HEAD_BWD)
 
 
+def test_resolve_bundle_local_dir_struct(tmp_path):
+    (tmp_path / TABLE_Q4).write_bytes(b"")
+    mini = resolve_bundle("mini", local_dir=tmp_path)
+    assert set(mini) == {"table_q4", "table_scale", "table_min", "struct_onnx", "head_fwd",
+                         "head_bwd", "tokenizer", "manifest"}
+    assert mini["table_q4"] == tmp_path / TABLE_Q4
+    assert mini["table_min"] == tmp_path / TABLE_MIN
+    assert mini["struct_onnx"] == tmp_path / STRUCT_ONNX
+    assert (mini["head_fwd"], mini["head_bwd"]) == (tmp_path / HEAD_FWD, tmp_path / HEAD_BWD)
+
+
+def test_load_model_struct_layout(monkeypatch, tmp_path):
+    pytest.importorskip("onnxruntime")
+    (tmp_path / TABLE_Q4).write_bytes(b"")
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"mode": "mini", "arch": "struct", "feats": "ABC", "strip_md": True,
+                    "zscore": {"mean": [1.0, 2.0], "std": [3.0, 4.0]}}),
+        encoding="utf-8",
+    )
+    calls = []
+    monkeypatch.setattr(loader.FastTokenizer, "from_file", lambda p: None)
+    monkeypatch.setattr(
+        "htmlsift.core.onnx_infer.load_struct",
+        lambda tbl, st, head, threads: calls.append((tbl, st, head, threads)) or (lambda p: p),
+    )
+    m = loader.load_model("mini", bundle_dir=tmp_path, threads=4)
+    assert m.arch == "struct" and m.strip_md is True
+    assert calls == [(
+        (tmp_path / TABLE_Q4, tmp_path / TABLE_SCALE, tmp_path / TABLE_MIN),
+        tmp_path / STRUCT_ONNX,
+        (tmp_path / HEAD_FWD, tmp_path / HEAD_BWD),
+        4,
+    )]
+
+
+def test_load_model_struct_bad_feats_raises(monkeypatch, tmp_path):
+    pytest.importorskip("onnxruntime")
+    (tmp_path / TABLE_Q4).write_bytes(b"")
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"mode": "mini", "arch": "struct", "feats": "AB"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(loader.FastTokenizer, "from_file", lambda p: None)
+    with pytest.raises(ValueError, match="ABC"):
+        loader.load_model("mini", bundle_dir=tmp_path)
+
+
 @pytest.mark.parametrize("npy", [True, False])
 def test_load_model_passes_layout_to_load_mini(monkeypatch, tmp_path, npy):
+    pytest.importorskip("onnxruntime")
     if npy:
         (tmp_path / TABLE_Q).write_bytes(b"")
     (tmp_path / "manifest.json").write_text('{"mode": "mini"}', encoding="utf-8")

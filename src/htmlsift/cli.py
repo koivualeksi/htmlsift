@@ -38,7 +38,7 @@ def _version_text():
         return line if all(found.values()) else f"{line} ({FULL_INSTALL})"
     return "\n".join([f"htmlsift {__version__}",
                       f"python {platform.python_version()}",
-                      backend("mini", ["onnxruntime"]),
+                      backend("mini", ["numpy"]),
                       backend("base", BASE_DEPS)]) + "\n"
 
 

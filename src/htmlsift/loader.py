@@ -1,6 +1,6 @@
 """Assemble a mode into a ready-to-run Model: resolve the bundle, read its manifest,
-build the tokenizer and the onnxruntime forward, and package the feature config. The
-mini path is torch-free end to end; the base path uses torch.
+build the tokenizer and inference forward, and package the feature config. The
+mini path is pure NumPy (no torch or onnxruntime); the base path uses torch.
 """
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,6 +10,7 @@ import numpy as np
 
 from ._artifacts import Manifest, resolve_bundle
 from .core.features import _zscore_idx, apply_zscore, collect_features
+from .core.struct_features import collect_struct
 from .core.tokenizer import FastTokenizer
 
 BASE_DEPS = ("torch", "transformers")
@@ -32,6 +33,8 @@ class Model:
     zscore: tuple | None          # (idx, mean, std) for apply_zscore
     cap: int
     window: int
+    arch: str | None = None
+    strip_md: bool = False
 
     def features(self, lines, line_src):
         """z-scored structural features [n_blocks, K] for this page, or None for a
@@ -43,11 +46,19 @@ class Model:
             fa = apply_zscore(fa, self.zscore)
         return fa
 
+    def struct_features(self, lines, line_src):
+        """Single-pass structure features dict aligned with non-empty rendered blocks."""
+        abc, num, tags, cls = collect_struct(lines, line_src)
+        if self.zscore is not None:
+            abc = apply_zscore(abc, self.zscore)
+        return {"abc": abc, "num": num, "tags": tags, "cls": cls}
+
 
 def load_model(mode="mini", bundle_dir=None, threads=None, device=None):
     """Load `mode` ("mini" or "base") into a Model. bundle_dir reads a local bundle
     (development); otherwise the bundle is fetched from the release repo and cached.
-    threads maps to onnxruntime intra-op threads (mini) or torch threads (base).
+    threads maps to torch threads (base) or onnxruntime intra-op threads (legacy ONNX
+    local bundles); ignored by the pure-NumPy mini backend.
     Backends are imported lazily, so a default install never imports torch.
 
     device selects the base backend's torch device; None lets base pick cuda when a
@@ -64,22 +75,47 @@ def load_model(mode="mini", bundle_dir=None, threads=None, device=None):
     paths = resolve_bundle(mode, local_dir=bundle_dir)
     manifest = Manifest.from_file(paths["manifest"])
     tok = FastTokenizer.from_file(paths["tokenizer"])
+    arch = manifest.arch
     if mode == "mini":
-        from .core.onnx_infer import load_mini, trim_heap
-        if "table_q" in paths:                     # 0.4.0+ bundle: .npy table, split head
-            table = (paths["table_q"], paths["table_scale"])
-            head = (paths["head_fwd"], paths["head_bwd"])
+        if "head_npz" in paths:                    # 0.5.0+: pure-NumPy fp16 StructNet + BiGRU
+            from .core.numpy_infer import load_struct_numpy, trim_heap
+            if manifest.feats != "ABC":
+                raise ValueError(
+                    f"struct bundle requires manifest.feats == 'ABC', got {manifest.feats!r}")
+            arch = arch or "struct"
+            infer_fn = load_struct_numpy(
+                (paths["table_q4"], paths["table_scale"], paths["table_min"]),
+                paths["head_npz"],
+            )
+            trim_heap()
         else:
-            table, head = paths["table"], paths["head"]
-        infer_fn = load_mini(table, head, threads)
-        trim_heap()
+            from .core.onnx_infer import load_mini, load_struct, trim_heap
+            if "table_q4" in paths:                # legacy 0.5.0 ONNX struct bundle
+                if manifest.feats != "ABC":
+                    raise ValueError(
+                        f"struct bundle requires manifest.feats == 'ABC', got {manifest.feats!r}")
+                arch = arch or "struct"
+                infer_fn = load_struct(
+                    (paths["table_q4"], paths["table_scale"], paths["table_min"]),
+                    paths["struct_onnx"],
+                    (paths["head_fwd"], paths["head_bwd"]),
+                    threads,
+                )
+            else:
+                if "table_q" in paths:             # 0.4.0 bundle: .npy table, split head
+                    table = (paths["table_q"], paths["table_scale"])
+                    head = (paths["head_fwd"], paths["head_bwd"])
+                else:
+                    table, head = paths["table"], paths["head"]
+                infer_fn = load_mini(table, head, threads)
+            trim_heap()
     else:
         from .core.torch_infer import load_base
         infer_fn = load_base(paths["config"], paths["weights"], manifest.hidden,
                              feats=manifest.feats, threads=threads, device=device)
     return Model(mode=mode, tok=tok, infer_fn=infer_fn, feats=manifest.feats,
                  zscore=_zscore_from_manifest(manifest), cap=manifest.cap,
-                 window=manifest.window)
+                 window=manifest.window, arch=arch, strip_md=manifest.strip_md)
 
 
 def _zscore_from_manifest(m):

@@ -18,6 +18,7 @@ from ._title import find_title, norm
 from .core.prep_page import prep_page
 from .core.prune import prune
 from .core.render import FLAG_PRE, FLAG_ROW, _render_extract, parse, render_tree
+from .core.struct_features import strip_md
 from .loader import load_model
 
 THRESHOLD = 0.5
@@ -227,9 +228,30 @@ class Extractor:
                 block_flags.append(line_flags[i])
         if not blocks:
             return root, [], [], [], [], [], empty
-        feats = self.model.features(lines, line_src)          # on RAW lines
-        page = prep_page(self.model.tok, blocks, self.model.window,
-                         cap=self.model.cap, feats=feats)
+        is_mini = getattr(self.model, "mode", None) == "mini"
+        if getattr(self.model, "arch", None) == "struct":
+            struct = self.model.struct_features(lines, line_src)
+            # Match StructNet training tokenization: strip_md on rstripped blocks.
+            tok_blocks = [strip_md(b) for b in blocks] if self.model.strip_md else blocks
+            if is_mini:
+                page = {"tok": self.model.tok, "blocks": tok_blocks, "cap": self.model.cap,
+                        "struct": struct}
+            else:
+                page = prep_page(self.model.tok, tok_blocks, self.model.window, cap=self.model.cap)
+                page["struct"] = struct
+        else:
+            feats = self.model.features(lines, line_src)          # on RAW lines
+            if is_mini:
+                from .core import numpy_infer
+                if len(blocks) > numpy_infer.CHUNK:
+                    page = {"tok": self.model.tok, "blocks": blocks, "cap": self.model.cap,
+                            "feats": feats}
+                else:
+                    page = prep_page(self.model.tok, blocks, self.model.window,
+                                     cap=self.model.cap, feats=feats)
+            else:
+                page = prep_page(self.model.tok, blocks, self.model.window,
+                                 cap=self.model.cap, feats=feats)
         return (root, blocks, block_plain, block_src, block_pieces, block_flags,
                 self.model.infer_fn(page))
 
