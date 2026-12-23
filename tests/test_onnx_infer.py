@@ -8,11 +8,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from htmlsift.core import onnx_infer
-from htmlsift.core.onnx_infer import (
+pytest.importorskip("onnxruntime")
+
+from htmlsift.core import onnx_infer  # noqa: E402
+from htmlsift.core.onnx_infer import (  # noqa: E402
     CHUNK,
     TRIM_BLOCKS,
     _npy_table,
+    _npy_table_q4,
+    _pool_page,
     _split_head,
     load_mini,
     pool,
@@ -113,6 +117,8 @@ def test_sessions_run_without_arena(fake_infer):
     assert len(_FakeSession.opts) == 2
     for opts in _FakeSession.opts:
         assert opts.enable_cpu_mem_arena is False and opts.enable_mem_pattern is False
+        assert opts.intra_op_num_threads == 1 and opts.inter_op_num_threads == 1
+        assert opts.get_session_config_entry("session.intra_op.allow_spinning") == "0"
     assert [ro for _, _, ro in _FakeSession.runs] == [None, None]
 
 
@@ -252,6 +258,7 @@ def _reference_probs(page):
 @pytest.mark.parametrize("chunk", [CHUNK, 4])
 def test_real_model_matches_full_table(monkeypatch, chunk):
     from htmlsift import Extractor
+    from htmlsift._artifacts import TABLE_Q4
     from htmlsift.core.prep_page import prep_page
     from htmlsift.core.render import parse, render_tree
 
@@ -260,9 +267,71 @@ def test_real_model_matches_full_table(monkeypatch, chunk):
     html = (DATA / "sample.html").read_text(encoding="utf-8")
     blocks, probs = ex.extract(html, with_blocks=True)
     assert chunk == CHUNK or len(blocks) > 3 * chunk          # the small chunk really splits
+    if (Path(BUNDLE) / TABLE_Q4).exists():
+        assert probs.shape == (len(blocks),) and probs.dtype == np.float32
+        assert np.all((probs >= 0.0) & (probs <= 1.0))
+        return
     lines, src = render_tree(parse(html))
     m = ex.model
     page = prep_page(m.tok, blocks, m.window, cap=m.cap, feats=m.features(lines, src))
     ref = _reference_probs(page)
     np.testing.assert_allclose(probs, ref, atol=1e-5)
     assert ((probs > 0.5) == (ref > 0.5)).all()
+
+
+@pytest.mark.skipif(not BUNDLE, reason="set HTMLSIFT_BUNDLE to a local mini bundle dir")
+def test_real_struct_chunk_parity(monkeypatch):
+    from htmlsift import Extractor
+    from htmlsift._artifacts import TABLE_Q4
+
+    if not (Path(BUNDLE) / TABLE_Q4).exists():
+        pytest.skip("HTMLSIFT_BUNDLE is not a struct bundle")
+    html = (DATA / "sample.html").read_text(encoding="utf-8")
+    ex = Extractor(bundle_dir=BUNDLE)
+    monkeypatch.setattr(onnx_infer, "CHUNK", CHUNK)
+    blocks, ref = ex.extract(html, with_blocks=True)
+    assert len(blocks) > 3 * 4
+    monkeypatch.setattr(onnx_infer, "CHUNK", 4)
+    blocks_c, probs_c = ex.extract(html, with_blocks=True)
+    assert blocks_c == blocks
+    np.testing.assert_allclose(probs_c, ref, atol=1e-5)
+    assert int(((probs_c > 0.5) != (ref > 0.5)).sum()) == 0
+
+
+def test_npy_table_q4_unpacks_exact(tmp_path):
+    rng = np.random.default_rng(7)
+    q4 = rng.integers(0, 16, size=(20, 8), dtype=np.uint8)
+    packed = q4[:, 0::2] | (q4[:, 1::2] << 4)
+    scale = rng.uniform(0.01, 0.2, size=(20, 1)).astype(np.float16)
+    vmin = rng.uniform(-1.0, 0.0, size=(20, 1)).astype(np.float16)
+    np.save(tmp_path / "q4.npy", packed)
+    np.save(tmp_path / "s.npy", scale)
+    np.save(tmp_path / "m.npy", vmin)
+    ids = np.array([3, 0, 19, 3], dtype=np.int64)
+    emb = _npy_table_q4(tmp_path / "q4.npy", tmp_path / "s.npy", tmp_path / "m.npy")(ids)
+    ref = q4[ids].astype(np.float32) * scale[ids].astype(np.float32) + vmin[ids].astype(np.float32)
+    assert emb.dtype == np.float32 and emb.shape == (4, 8)
+    np.testing.assert_array_equal(emb, ref)
+
+
+def test_chunked_pool_page_matches_full_prep_page(monkeypatch):
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Whitespace
+
+    from htmlsift.core.prep_page import prep_page
+    from htmlsift.core.tokenizer import FastTokenizer
+
+    vocab = {w: i for i, w in enumerate(["[UNK]", "alpha", "beta", "gamma", "delta"])}
+    tk = Tokenizer(WordLevel(vocab, unk_token="[UNK]"))
+    tk.pre_tokenizer = Whitespace()
+    tok = FastTokenizer(tk)
+    table = np.random.default_rng(9).standard_normal((len(vocab), 6)).astype(np.float32)
+    blocks = ["alpha beta", "gamma", "delta alpha gamma", "beta", "alpha", "gamma delta", "beta"]
+
+    full = prep_page(tok, blocks, 8192, cap=0)
+    ref = _pool_page(lambda ids: table[ids], full)
+
+    monkeypatch.setattr(onnx_infer, "CHUNK", 3)
+    got = _pool_page(lambda ids: table[ids], {"tok": tok, "blocks": blocks, "cap": 0})
+    np.testing.assert_array_equal(got, ref)

@@ -171,15 +171,15 @@ def _version(monkeypatch, capsys, installed):
 
 
 def test_version_all_installed(monkeypatch, capsys):
-    lines = _version(monkeypatch, capsys, {"onnxruntime": "1.2", "torch": "3.4",
+    lines = _version(monkeypatch, capsys, {"numpy": "1.2", "torch": "3.4",
                                            "transformers": "5.6"})
     assert lines == [f"htmlsift {__version__}", f"python {platform.python_version()}",
-                     "mini: onnxruntime 1.2", "base: torch 3.4, transformers 5.6"]
+                     "mini: numpy 1.2", "base: torch 3.4, transformers 5.6"]
 
 
 def test_version_base_missing(monkeypatch, capsys):
-    lines = _version(monkeypatch, capsys, {"onnxruntime": "1.2", "torch": "3.4"})
-    assert lines[2:] == ["mini: onnxruntime 1.2",
+    lines = _version(monkeypatch, capsys, {"numpy": "1.2", "torch": "3.4"})
+    assert lines[2:] == ["mini: numpy 1.2",
                          'base: torch 3.4, transformers not installed '
                          '(pip install "htmlsift[full]")']
 
