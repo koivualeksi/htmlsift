@@ -12,8 +12,9 @@ Main-content extraction and boilerplate removal for web pages: raw HTML in, clea
 markdown out, with nav, ads, cookie banners and footers stripped. Built for LLM pretraining
 pipelines, RAG, scraping and archiving.
 
-The default **`mini`** model is a 43 MB int8 ONNX line classifier running on CPU at ~30 pages/s
-with no PyTorch dependency (Apache-2.0). Compared against `trafilatura` out of the box:
+The default **`mini`** model is a **4.7 MB** pure-NumPy line classifier (`int4` embedding table +
+DOM `StructNet` + BiGRU) running on CPU with **no PyTorch or ONNX Runtime dependency**
+(Apache-2.0, ~80 MB RSS after load, ~42 pages/s on 1 vCPU). Compared against `trafilatura` out of the box:
 
 - **Pretraining yield (30,000 fresh Common Crawl pages, FineWeb stack):** **+21.9%** retained
   tokens (8k-capped), **+9.7%** DCLM-passing tokens, **+13.4%** FineWeb-Edu ≥ 3 tokens, at
@@ -58,8 +59,8 @@ text = htmlsift.extract(html, dedup=True, drop_title=True)
 Two multilingual models ship, both trained on a benchmark-neutral web corpus so every public
 benchmark below is zero-shot:
 
-- **`mini`** (default): int8 ONNX for CPU (~43 MB download, ~30 pages/s on one thread, no
-  PyTorch dependency). `pip install htmlsift`
+- **`mini`** (default): pure-NumPy `int4` table + `StructNet` BiGRU for CPU (**4.7 MB**
+  download, ~80 MB RSS after load, no PyTorch or `onnxruntime` dependency). `pip install htmlsift`
 - **`base`**: 311M 10-layer encoder for GPU or higher-accuracy CPU runs (~1 GB download).
   `pip install htmlsift[full]`
 
@@ -112,14 +113,14 @@ Dev while ahead of `MinerU-HTML 0.6B` and `ReaderLM-v2 1.5B`.
 
 ## Speed and memory
 
-One CPU thread in a 2 vCPU / 4 GB container (Intel i7-6820HQ), extraction only:
+One CPU thread in a 1 vCPU / 2 GiB Docker container (AMD Ryzen 5 3600, WMB `test545`), extraction only:
 
-| extractor | median ms/page | pages/s | RAM after load |
+| extractor | median ms/page | pages/s | RAM after load (worst page) |
 |---|---:|---:|---|
-| **`htmlsift mini`** | **~33** | **~30** | ~200 MB (~275 MB steady) |
-| `trafilatura` | 44.0 | 22.7 | 48 MB |
-| `readability` | 31.1 | 32.2 | 34 MB |
-| `resiliparse` | 2.2 | 453.6 | 26 MB |
+| **`htmlsift mini` (0.5.0)** | **23.7** | **42.1** | **80 MB (235 MB)** |
+| `trafilatura` (2.2.0) | 26.0 | 38.4 | 50 MB (278 MB) |
+| `readability` (0.9) | 22.3 | 44.8 | 34 MB (134 MB) |
+| `resiliparse` (1.0.9) | 1.3 | 742.4 | 27 MB (88 MB) |
 
 On GPU (`NVIDIA RTX PRO 4500 Blackwell`, WMB test545, band attention), `base` sustains **17.8
 pages/s** full-pipeline (**29.8 pages/s** model-only; batch-1 p50 **12.5 ms**, p90 **53.0 ms**),
@@ -148,10 +149,10 @@ and Chinese pages** (3 seeds, int8; `experiments/daniel-en-ladder-neutral-mini.y
 
 ## When not to use it
 
-- **Raw speed above all.** `mini` runs at ~30 pages/s per core; `resiliparse` is ~15x faster at
-  markedly lower accuracy.
-- **Tight memory.** `mini` holds ~275 MB between pages, where heuristic extractors take a few
-  tens of MB, and a very large page can exhaust a 1–2 GB machine unless `max_bytes=` is set.
+- **Raw speed above all.** `mini` runs at ~42 pages/s per core (1 vCPU, Ryzen 5 3600);
+  `resiliparse` is ~18× faster at markedly lower accuracy.
+- **Tight memory.** `mini` holds ~80 MB after load (~235 MB worst-page peak on WMB `test545`), and
+  a very large page can still grow with page length unless `max_bytes=` is set.
 - **Complex tables on GPU budget.** If you already run a 0.6B+ GPU extractor like MinerU-HTML
   specifically for complex HTML tables (`table_edit` / `table_TEDS`), a dedicated VLM/LLM
   extractor still leads there, at ~15x lower throughput.
@@ -161,11 +162,11 @@ and Chinese pages** (3 seeds, int8; `experiments/daniel-en-ladder-neutral-mini.y
 Requires Python 3.10+.
 
 ```bash
-pip install htmlsift          # mini model (CPU, ONNX: onnxruntime, tokenizers, lxml, numpy, huggingface-hub, w3lib)
+pip install htmlsift          # mini model (CPU, pure NumPy: tokenizers, lxml, numpy, huggingface-hub, w3lib)
 pip install htmlsift[full]    # adds base 311M model (torch + transformers; GPU-capable)
 ```
 
-Model files download from the Hugging Face Hub on first use (~43 MB for `mini`, ~1 GB for `base`)
+Model files download from the Hugging Face Hub on first use (**4.7 MB** for `mini`, ~1 GB for `base`)
 and are cached locally. Prefetch with `htmlsift download mini` (or `base`), or set
 `HF_HUB_OFFLINE=1` to run from cache only.
 
@@ -176,18 +177,18 @@ DAnIEL.
 
 ### Memory (`mini`)
 
-Once loaded, `mini` uses ~200 MB on Linux (~275 MB steady between pages; ~35 MB mmap embedding
-table shared across workers). Memory grows with page length (~1 KB per rendered line and ~1 KB
-per distinct token) and is freed after each page. Set `max_bytes=` (CLI `--max-bytes N`) on
-1–2 GB machines to reject oversized pages before parsing (`PageTooLarge`, a `ValueError`, never
-truncates).
+Once loaded, `mini` uses **~80 MB** RSS on Linux (**235 MB** worst-page peak on WMB `test545`,
+lower than `trafilatura`'s 278 MB; ~2.1 MB memory-mapped `int4` embedding table shared across
+workers). Memory grows with page length (~1 KB per rendered line and ~1 KB per distinct token) and
+is freed after each page. Set `max_bytes=` (CLI `--max-bytes N`) on 1–2 GB machines to reject
+oversized pages before parsing (`PageTooLarge`, a `ValueError`, never truncates).
 
 ## Usage
 
 ```python
 from htmlsift import Extractor
 
-ex = Extractor()                     # defaults to "mini" (CPU-only ONNX)
+ex = Extractor()                     # defaults to "mini" (CPU-only, pure NumPy)
 ex.extract(html)                     # -> str (plain text)
 ex.extract(html, output="html")      # keep structure, links, images
 ex.extract(html, output="markdown")  # clean markdown: [text](url), ![alt](src)
