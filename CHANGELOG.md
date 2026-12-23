@@ -6,7 +6,29 @@ All notable changes to htmlsift are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Changed
+- **New `mini` architecture and pure-NumPy runtime (no `onnxruntime`):**
+  - Replaced the 262k-vocab rank-128 int8 ONNX `mini` model with a 64k pruned BPE
+    tokenizer, rank-64 `int4-asym` memory-mapped embedding table, DOM `StructNet`
+    encoder, and fp16 Lockstep BiGRU head executed in pure NumPy (`core/numpy_infer.py`).
+  - Dropped `onnxruntime` (~50 MB wheel) from default package dependencies.
+    `htmlsift --version` now reports `numpy` for `mini`. Legacy ONNX bundles still load
+    via `bundle_dir` if `onnxruntime` is installed.
+  - **Footprint & speed (Linux, 1 vCPU / 2 GiB Docker, Ryzen 5 3600, WMB `test545`):**
+    model download drops **9.0×** (`42.6 -> 4.71 MB`), RSS after load drops **2.4×**
+    (`193 -> 80 MB`), worst-page peak RSS drops **1.9×** (`437 -> 235 MB`, below
+    `trafilatura`'s `278 MB`), and cold load drops `1,093 -> 221 ms`. Median extraction
+    latency moves from `18.9 -> 23.7 ms` (`52.8 -> 42.1 pages/s`), remaining faster than
+    `trafilatura` (`26.0 ms` / `38.4 pages/s`).
+  - **Zero-shot accuracy (`0.5.0` vs `0.4.0` `mini`):** Neutral `0.8432 -> 0.8742`,
+    WCXB Dev `0.8533 -> 0.8625`, WCXB Test `0.8660 -> 0.8903`, DAnIEL 5-lang macro
+    `0.8676 -> 0.8951`, WMB all (7,824) `0.8372 -> 0.8492`.
+  - The release pin moves to Hub commit `86db114` (`base/` is unchanged).
+- Faster BPE tokenizer loading (`core/tokenizer.py`): constructs `BPE(vocab, merges)`
+  directly and re-attaches `added_tokens`, avoiding `serde_json` materializing a large
+  untyped JSON AST in Rust while preserving non-contiguous token IDs.
 - `page_members()` no longer pre-allocates `tok_idx` or `block_spans` lists and
   builds contiguous per-block token ranges directly (`list(range(ti, j))`) with an
   exact fallback for embedded special or zero-width tokens; `apply_cap()` returns
@@ -282,7 +304,8 @@ Documentation and packaging metadata only — no code or model changes since 0.1
   warning on CPU fallback.
 - Model bundles fetched from the Hugging Face Hub, pinned to a fixed commit revision.
 
-[Unreleased]: https://github.com/koivualeksi/htmlsift/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/koivualeksi/htmlsift/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/koivualeksi/htmlsift/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/koivualeksi/htmlsift/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/koivualeksi/htmlsift/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/koivualeksi/htmlsift/compare/v0.3.0...v0.3.1

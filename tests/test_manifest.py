@@ -170,7 +170,7 @@ def test_resolve_bundle_warm_cache_skips_download(monkeypatch, tmp_path, env_var
 
 def test_resolve_bundle_partial_cache_falls_back_to_download(monkeypatch, tmp_path):
     snap = _populate_snapshot(tmp_path, "mini", gz=True)
-    (snap / TABLE_Q).unlink()
+    (snap / TABLE_Q4).unlink()
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
     calls = []
 
@@ -180,7 +180,7 @@ def test_resolve_bundle_partial_cache_falls_back_to_download(monkeypatch, tmp_pa
 
     monkeypatch.setattr(_artifacts, "_hf_download", fake_download)
     resolve_bundle("mini")
-    assert f"mini/{TABLE_Q}" in calls
+    assert f"mini/{TABLE_Q4}" in calls
 
 
 def test_warm_cache_and_local_dir_do_not_import_huggingface_hub(tmp_path):

@@ -8,7 +8,7 @@ This is the production inference package; model training and reproduction
 live in the separate research repo (see Resources).
 
 Two modes:
-- `mini` (default) — int8 ONNX, CPU, torch-free. `pip install htmlsift`
+- `mini` (default) — pure-NumPy int4-asym + StructNet BiGRU, CPU, no PyTorch or onnxruntime. `pip install htmlsift`
 - `base` — 311M torch encoder, GPU-capable. `pip install htmlsift[full]`
 
 Model weights are not in the repo. They are fetched from the Hugging Face
@@ -28,7 +28,8 @@ stay Apache-2.0. Changes that pull in a GPL dependency (for example
   (`Extractor`, `extract`); model assembly in `loader.py`; bundle fetch
   in `_artifacts.py`; CLI in `cli.py`.
 - `src/htmlsift/core/` — the pipeline: parse/render, prep, features,
-  inference (`onnx_infer.py` for mini, `torch_infer.py` for base).
+  struct_features, inference (`numpy_infer.py` for mini, `onnx_infer.py` for
+  legacy local bundles, `torch_infer.py` for base).
 - `tests/` — golden and unit tests.
 
 ## Working with the code

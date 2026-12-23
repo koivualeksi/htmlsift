@@ -4,7 +4,6 @@
 
 Downloads **opened** this week. Read the [full report](/full) for the numbers.
 
-- First finding
 - Second finding
 >
 > A quote worth keeping.
