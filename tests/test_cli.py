@@ -16,8 +16,8 @@ class FakeExtractor:
     """Returns the page decoded as-is; raises for pages containing FAIL."""
     last = None
 
-    def __init__(self, mode="mini", *, device=None):
-        self.mode, self.device, self.calls = mode, device, []
+    def __init__(self, mode="mini"):
+        self.mode, self.calls = mode, []
         FakeExtractor.last = self
 
     @property
@@ -147,19 +147,13 @@ def test_model_load_failure(run, monkeypatch, tmp_path):
     assert err == "htmlsift: cannot load model: no bundle\n"
 
 
-def test_base_without_deps_hint(monkeypatch, tmp_path, capfd):
-    """Real Extractor: the missing-deps hint reaches stderr and no bundle is fetched."""
+def test_mode_base_removed_error(tmp_path, capfd):
+    """Real Extractor: --mode base prints a clear removal message to stderr."""
     (tmp_path / "a.html").write_text("<p>A</p>")
-    monkeypatch.setattr("htmlsift.loader.find_spec", lambda name: None)
-
-    def no_download(*a, **k):
-        raise AssertionError("bundle fetched")
-    monkeypatch.setattr("htmlsift.loader.resolve_bundle", no_download)
     code = main(["extract", str(tmp_path / "a.html"), "--mode", "base"])
     out, err = capfd.readouterr()
     assert (code, out) == (1, "")
-    assert err == ("htmlsift: cannot load model: mode='base' needs torch, transformers: "
-                   'pip install "htmlsift[full]"\n')
+    assert "mode='base' was removed in htmlsift 0.6.0" in err
 
 
 def _version(monkeypatch, capsys, installed):
@@ -170,18 +164,11 @@ def _version(monkeypatch, capsys, installed):
     return capsys.readouterr().out.splitlines()
 
 
-def test_version_all_installed(monkeypatch, capsys):
-    lines = _version(monkeypatch, capsys, {"numpy": "1.2", "torch": "3.4",
-                                           "transformers": "5.6"})
+def test_version_output(monkeypatch, capsys):
+    lines = _version(monkeypatch, capsys, {"numpy": "2.1", "lxml": "6.1",
+                                           "tokenizers": "0.22", "w3lib": "2.4"})
     assert lines == [f"htmlsift {__version__}", f"python {platform.python_version()}",
-                     "mini: numpy 1.2", "base: torch 3.4, transformers 5.6"]
-
-
-def test_version_base_missing(monkeypatch, capsys):
-    lines = _version(monkeypatch, capsys, {"numpy": "1.2", "torch": "3.4"})
-    assert lines[2:] == ["mini: numpy 1.2",
-                         'base: torch 3.4, transformers not installed '
-                         '(pip install "htmlsift[full]")']
+                     "deps: numpy 2.1, lxml 6.1, tokenizers 0.22, w3lib 2.4"]
 
 
 @pytest.mark.parametrize("argv", [["-", "-"], ["a.html", "--encoding", "bogus"],
@@ -199,12 +186,12 @@ def test_usage_errors(run, argv):
 def test_options_reach_extractor(run, tmp_path):
     (tmp_path / "a.html").write_bytes("caf\xe9".encode("cp1252"))
     code, out, _ = run("a.html", "--output", "markdown", "--encoding", "cp1252",
-                       "--base-url", "https://example.com/", "--mode", "base",
-                       "--device", "cpu", "--drop-title", "--dedup",
+                       "--base-url", "https://example.com/", "--mode", "mini",
+                       "--drop-title", "--dedup",
                        "--threshold", "0.3", "--max-bytes", "100")
     ex = FakeExtractor.last
     assert (code, out) == (0, "café\n".encode())
-    assert (ex.mode, ex.device) == ("base", "cpu")
+    assert ex.mode == "mini"
     assert ex.calls == [{"output": "markdown", "encoding": "cp1252",
                          "base_url": "https://example.com/", "drop_title": True,
                          "dedup": True, "threshold": 0.3, "max_bytes": 100}]

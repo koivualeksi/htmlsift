@@ -1,60 +1,65 @@
-"""Where the model bundles live and how the package fetches them.
+"""Where the bundled mini model weights live and how the package resolves them.
 
-Bundles are published to a public HuggingFace repo and pinned by commit SHA per
-release, so a given htmlsift version always fetches byte-identical files. Fetching
-uses hf_hub_download, which caches to the standard HF cache; a local directory can
-override the fetch during development.
+Release wheels ship the pinned mini weights inside `src/htmlsift/weights/` so
+`np.load(..., mmap_mode="r")` reads them straight off disk with zero network access.
+The Hugging Face repo (`REPO` at `REVISION`) remains the public weight archive used to
+stage weights at build time via `tools/stage_weights.py`. A local `local_dir` can
+override the bundled directory during development.
 """
 import json
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = "koivualeksi/htmlsift-release"
-REVISION = "86db114fae0c0f7eac86de3c04a6a9493a4893d2"   # release commit with 0.5.0 mini/
-                         # and base/ bundles. Pin per release so a version fetches byte-
-                         # identical files; None (dev only) would track the default branch.
+REVISION = "86db114fae0c0f7eac86de3c04a6a9493a4893d2"   # 0.5.0 mini weights (bundled in 0.6.0)
 
-# Bundle filenames. The mini files must match what tools/release.py publishes
-# (research-side).
-TABLE = "mini-table-int8.onnx"           # table graph, bundles before 0.4.0
-HEAD = "mini-head-fABC.onnx"             # single head graph, bundles before 0.4.0
-TABLE_Q = "mini-table-int8.npy"          # 0.4.0+: int8 rows [V, r], memory-mapped
-TABLE_Q4 = "mini-table-q4.npy"           # 0.5.0+: packed uint8 int4-asym [V, r/2], memory-mapped
-TABLE_SCALE = "mini-table-scale.npy"     # 0.4.0+: fp32 (int8) or fp16 (int4) scale [V, 1]
-TABLE_MIN = "mini-table-min.npy"         # 0.5.0+: fp16 per-row min [V, 1]
-HEAD_FWD = "mini-head-fABC-fwd.onnx"     # 0.4.0+: forward half of the BiGRU head
-HEAD_BWD = "mini-head-fABC-bwd.onnx"     # 0.4.0+: backward half
-STRUCT_ONNX = "mini-struct.onnx"         # 0.5.0 ONNX StructNet (legacy)
-HEAD_NPZ = "mini-head-fp16.npz"          # 0.5.0+: pure-NumPy fp16 StructNet + BiGRU head
+WEIGHTS_DIR = Path(__file__).resolve().parent / "weights"
+
+# Bundle filenames. Must match what tools/release.py publishes (research-side).
+TABLE_Q4 = "mini-table-q4.npy"           # packed uint8 int4-asym [V, r/2], memory-mapped
+TABLE_SCALE = "mini-table-scale.npy"     # fp16 per-row scale [V, 1]
+TABLE_MIN = "mini-table-min.npy"         # fp16 per-row min [V, 1]
+HEAD_NPZ = "mini-head-fp16.npz"          # pure-NumPy fp16 StructNet + BiGRU head
 TOKENIZER = "tokenizer.json"
-TOKENIZER_GZ = "tokenizer.json.gz"   # preferred; bundles without it fall back to TOKENIZER
+TOKENIZER_GZ = "tokenizer.json.gz"       # preferred; local dirs without it fall back to TOKENIZER
 MANIFEST = "manifest.json"
 
-# The mini layouts. A pinned REVISION fixes which one is fetched; a local_dir is
-# told apart by which files exist.
-MINI_FILES_STRUCT_NP = {"table_q4": TABLE_Q4, "table_scale": TABLE_SCALE, "table_min": TABLE_MIN,
-                        "head_npz": HEAD_NPZ, "tokenizer": TOKENIZER, "manifest": MANIFEST}
-MINI_FILES_STRUCT = {"table_q4": TABLE_Q4, "table_scale": TABLE_SCALE, "table_min": TABLE_MIN,
-                     "struct_onnx": STRUCT_ONNX, "head_fwd": HEAD_FWD, "head_bwd": HEAD_BWD,
-                     "tokenizer": TOKENIZER, "manifest": MANIFEST}
-MINI_FILES_NPY = {"table_q": TABLE_Q, "table_scale": TABLE_SCALE, "head_fwd": HEAD_FWD,
-                  "head_bwd": HEAD_BWD, "tokenizer": TOKENIZER, "manifest": MANIFEST}
-MINI_FILES_ONNX = {"table": TABLE, "head": HEAD, "tokenizer": TOKENIZER,
-                   "manifest": MANIFEST}
-
-# Each mode's bundle as {logical name -> filename}. Remote layout is <mode>/<filename>.
-BUNDLE_FILES = {
-    "mini": MINI_FILES_STRUCT_NP,
-    "base": {"config": "config.json", "weights": "weights.pt",
-             "tokenizer": TOKENIZER, "manifest": MANIFEST},
+MINI_FILES = {
+    "table_q4": TABLE_Q4,
+    "table_scale": TABLE_SCALE,
+    "table_min": TABLE_MIN,
+    "head_npz": HEAD_NPZ,
+    "tokenizer": TOKENIZER_GZ,
+    "manifest": MANIFEST,
 }
+
+# Pinned SHA-256 digests for REPO @ REVISION (verified by tools/stage_weights.py).
+WEIGHTS_SHA256 = {
+    MANIFEST: "22cbc67cbfa5707e7698cbd5674d9bc8790ab423a5ce68f567ace029ced50ed0",
+    HEAD_NPZ: "fa5ad3c62c8dfb78632041e4928dcf72c276677dc27169f2476c97c6c5ab51e4",
+    TABLE_MIN: "cbc324c3a6037d91b377ceba549fe1e6f42391dea2a4ec7265e3802a15dc4e31",
+    TABLE_Q4: "abdc0fb74e8b6b871b4fe27db7f5dc789c3e059b3ac5ddca0d537f68e3131ee1",
+    TABLE_SCALE: "fcd9391634bab29ad4e2681f457ecd84a9acf1c308b38276d695462b2171e840",
+    TOKENIZER_GZ: "7634ca6c905728c571938fe7b0d48c2944c80df4a7cb2a6ca9652762158457cf",
+}
+
+
+def check_mode(mode):
+    """Validate `mode`. Only 'mini' is supported; 'base' was removed in 0.6.0."""
+    if mode == "mini":
+        return mode
+    if mode == "base":
+        raise ValueError(
+            "mode='base' was removed in htmlsift 0.6.0; base remains in htmlsift-research "
+            "as the distillation teacher for mini"
+        )
+    raise ValueError(f"unknown mode {mode!r}; expected 'mini'")
 
 
 @dataclass
 class Manifest:
     """The per-model config that travels in the bundle (feats spec + z-score stats +
-    sizes), read from manifest.json so the package needs no torch to load it."""
+    sizes), read from manifest.json."""
     mode: str
     feats: str | None = None
     hidden: int | None = None
@@ -75,76 +80,24 @@ class Manifest:
                    arch=d.get("arch"), strip_md=bool(d.get("strip_md", False)))
 
 
-def _hf_hub_cache():
-    """Standard huggingface_hub cache dir, resolved without importing huggingface_hub."""
-    if hub := os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE"):
-        return Path(os.path.expandvars(hub)).expanduser()
-    if home := os.environ.get("HF_HOME"):
-        return Path(os.path.expandvars(home)).expanduser() / "hub"
-    xdg = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    return Path(xdg) / "huggingface" / "hub"
+def _tokenizer_path(base):
+    """The bundle's gzipped tokenizer if present, else plain tokenizer.json."""
+    gz = base / TOKENIZER_GZ
+    return gz if gz.is_file() else base / TOKENIZER
 
 
-def _cached_bundle(mode, layout):
-    """Cached snapshot paths for `mode` if every file is on disk, else None.
-    Lets warm runs skip importing huggingface_hub (~0.6 s of cold-start import time)."""
-    if not REVISION:
-        return None
-    snap = _hf_hub_cache() / f"models--{REPO.replace('/', '--')}" / "snapshots" / REVISION / mode
-    files = {k: v for k, v in layout.items() if k != "tokenizer"}
-    paths = {name: snap / fn for name, fn in files.items()}
-    if not all(p.is_file() for p in paths.values()):
-        return None
-    gz = snap / TOKENIZER_GZ
-    tok = gz if gz.is_file() else snap / TOKENIZER
-    if not tok.is_file():
-        return None
-    paths["tokenizer"] = tok
+def resolve_bundle(mode="mini", local_dir=None):
+    """{logical name -> local file path} for the mini bundle. Reads from `local_dir` when
+    given, otherwise from the weights bundled inside the installed package."""
+    check_mode(mode)
+    base = Path(local_dir) if local_dir is not None else WEIGHTS_DIR
+    paths = {name: base / fn for name, fn in MINI_FILES.items() if name != "tokenizer"}
+    paths["tokenizer"] = _tokenizer_path(base)
+    if local_dir is None:
+        missing = [p.name for p in paths.values() if not p.is_file()]
+        if missing:
+            raise FileNotFoundError(
+                f"bundled mini weights missing from {base} ({', '.join(missing)}); "
+                "run 'python tools/stage_weights.py' in a git checkout or pass bundle_dir=..."
+            )
     return paths
-
-
-def _hf_download(repo, filename, revision=None):
-    from huggingface_hub import hf_hub_download
-    return hf_hub_download(repo, filename, revision=revision)
-
-
-def resolve_bundle(mode, local_dir=None):
-    """{logical name -> local file path} for `mode`'s bundle. A local_dir reads the
-    files straight off disk (development); otherwise a warm HF cache is read directly
-    and missing files are pulled from the release repo at the pinned revision."""
-    layout = BUNDLE_FILES[mode]
-    if local_dir and mode == "mini":
-        base_dir = Path(local_dir)
-        if (base_dir / TABLE_Q4).exists() and (base_dir / HEAD_NPZ).exists():
-            layout = MINI_FILES_STRUCT_NP
-        elif (base_dir / TABLE_Q4).exists():
-            layout = MINI_FILES_STRUCT
-        elif (base_dir / TABLE_Q).exists():
-            layout = MINI_FILES_NPY
-        else:
-            layout = MINI_FILES_ONNX
-    if local_dir:
-        base = Path(local_dir)
-        files = {k: v for k, v in layout.items() if k != "tokenizer"}
-        paths = {name: base / fn for name, fn in files.items()}
-        paths["tokenizer"] = _tokenizer_path(mode, local_dir)
-        return paths
-    if cached := _cached_bundle(mode, layout):
-        return cached
-    files = {k: v for k, v in layout.items() if k != "tokenizer"}
-    paths = {name: Path(_hf_download(REPO, f"{mode}/{fn}", revision=REVISION))
-             for name, fn in files.items()}
-    paths["tokenizer"] = _tokenizer_path(mode)
-    return paths
-
-
-def _tokenizer_path(mode, local_dir=None):
-    """The bundle's gzipped tokenizer if it has one, else the plain tokenizer.json."""
-    if local_dir:
-        gz = Path(local_dir) / TOKENIZER_GZ
-        return gz if gz.exists() else Path(local_dir) / TOKENIZER
-    from huggingface_hub.utils import EntryNotFoundError
-    try:
-        return Path(_hf_download(REPO, f"{mode}/{TOKENIZER_GZ}", revision=REVISION))
-    except EntryNotFoundError:
-        return Path(_hf_download(REPO, f"{mode}/{TOKENIZER}", revision=REVISION))

@@ -36,26 +36,23 @@ def test_module_level_extract_empty():
     assert extract("") == ""
 
 
-def test_mini_rejects_gpu():
-    # mini is CPU-only; the guard raises before any bundle fetch, so no bundle/GPU needed.
-    with pytest.raises(ValueError):
-        load_model("mini", device="cuda")
+def test_mode_mini_accepted():
+    assert Extractor("mini").mode == "mini"
+    assert extract("", mode="mini") == ""
 
 
-@pytest.mark.parametrize("absent", [{"torch", "transformers"}, {"transformers"}])
-def test_base_without_deps_raises_before_download(monkeypatch, absent):
-    monkeypatch.setattr("htmlsift.loader.find_spec",
-                        lambda name: None if name in absent else object())
-
-    def no_download(*a, **k):
-        raise AssertionError("bundle fetched")
-    monkeypatch.setattr("htmlsift.loader.resolve_bundle", no_download)
-    with pytest.raises(ImportError) as exc:
+def test_mode_base_removed_raises():
+    with pytest.raises(ValueError, match="removed in htmlsift 0.6.0"):
+        Extractor("base")
+    with pytest.raises(ValueError, match="removed in htmlsift 0.6.0"):
+        extract("", mode="base")
+    with pytest.raises(ValueError, match="removed in htmlsift 0.6.0"):
         load_model("base")
-    msg = str(exc.value)
-    assert 'pip install "htmlsift[full]"' in msg
-    assert all(m in msg for m in absent)
-    assert ("torch," in msg) == ("torch" in absent)
+
+
+def test_unknown_mode_raises():
+    with pytest.raises(ValueError, match="unknown mode 'large'"):
+        Extractor("large")
 
 
 @pytest.mark.parametrize("bad", [None, bytearray(b"<p>x</p>"), 42])

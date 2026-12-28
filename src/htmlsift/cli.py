@@ -3,7 +3,6 @@
     htmlsift extract page.html                      # main content of one page
     htmlsift extract "crawl/*.html" > out.jsonl     # one JSON record per file
     curl -s URL | htmlsift extract - --base-url URL
-    htmlsift download mini                          # prefetch a model bundle
 """
 import argparse
 import errno
@@ -18,9 +17,9 @@ from pathlib import Path
 from w3lib.encoding import resolve_encoding
 
 from . import __version__
-from ._artifacts import BUNDLE_FILES, resolve_bundle
 from .extractor import THRESHOLD, Extractor
-from .loader import BASE_DEPS, FULL_INSTALL
+
+_RUNTIME_DEPS = ("numpy", "lxml", "tokenizers", "w3lib")
 
 
 def _dist_version(name):
@@ -31,15 +30,11 @@ def _dist_version(name):
 
 
 def _version_text():
-    """htmlsift, Python and backend versions, read from package metadata (no imports)."""
-    def backend(mode, deps):
-        found = {d: _dist_version(d) for d in deps}
-        line = f"{mode}: " + ", ".join(f"{d} {v or 'not installed'}" for d, v in found.items())
-        return line if all(found.values()) else f"{line} ({FULL_INSTALL})"
+    """htmlsift, Python and runtime dependency versions (metadata only, no imports)."""
+    deps = ", ".join(f"{d} {_dist_version(d) or 'not installed'}" for d in _RUNTIME_DEPS)
     return "\n".join([f"htmlsift {__version__}",
                       f"python {platform.python_version()}",
-                      backend("mini", ["numpy"]),
-                      backend("base", BASE_DEPS)]) + "\n"
+                      f"deps: {deps}"]) + "\n"
 
 
 class _Version(argparse.Action):
@@ -49,14 +44,6 @@ class _Version(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         sys.stdout.write(_version_text())
         parser.exit()
-
-
-def _download(mode):
-    paths = resolve_bundle(mode)          # hf_hub_download each file -> cached
-    print(f"{mode}: cached {len(paths)} files")
-    for name, p in paths.items():
-        print(f"  {name:10} {p}")
-    return 0
 
 
 def _is_glob(arg):
@@ -113,8 +100,8 @@ def _extract(ap, args):
         ap.error(f"--max-bytes must be at least 1, got {args.max_bytes}")
     if args.encoding is not None and resolve_encoding(args.encoding.strip()) is None:
         ap.error(f"unknown encoding: {args.encoding}")
-    ex = Extractor(args.mode, device=args.device)
     try:
+        ex = Extractor(args.mode)
         _ = ex.model
     except Exception as e:
         print(f"htmlsift: cannot load model: {e}", file=sys.stderr)
@@ -148,9 +135,6 @@ def main(argv=None):
     ap.add_argument("--version", action=_Version)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    dl = sub.add_parser("download", help="prefetch a model bundle into the HF cache")
-    dl.add_argument("mode", choices=list(BUNDLE_FILES))
-
     ex = sub.add_parser(
         "extract", help="extract main content from HTML files",
         description="Extract main content. One file or '-' (stdin) prints the content; "
@@ -158,8 +142,8 @@ def main(argv=None):
     ex.add_argument("inputs", nargs="+", metavar="INPUT",
                     help="HTML file, glob pattern (quote it; ** recurses), or - for stdin")
     ex.add_argument("--output", choices=["text", "html", "markdown"], default="text")
-    ex.add_argument("--mode", choices=list(BUNDLE_FILES), default="mini")
-    ex.add_argument("--device", help="torch device for --mode base, e.g. cuda or cpu")
+    ex.add_argument("--mode", default="mini",
+                    help="model mode (only 'mini' is supported; kept for compatibility)")
     ex.add_argument("--base-url", help="make links absolute (html/markdown); applies to "
                                        "every input")
     ex.add_argument("--encoding", help="charset of the input bytes; applies to every input")
@@ -179,8 +163,6 @@ def main(argv=None):
                     help="always print JSON records, even for a single input")
 
     args = ap.parse_args(argv)
-    if args.cmd == "download":
-        return _download(args.mode)
     return _extract(ap, args)
 
 

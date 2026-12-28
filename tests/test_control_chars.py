@@ -50,14 +50,13 @@ def test_parse_nul_unchanged():
 
 
 @pytest.fixture
-def drop_menu(monkeypatch):
+def drop_menu():
     """An Extractor whose dummy model scores lines with "Menu" 0.0, the rest 1.0."""
-    monkeypatch.setattr("htmlsift.extractor.prep_page", lambda tok, blocks, *a, **k: blocks)
     ex = Extractor()
     ex._model = SimpleNamespace(
-        features=lambda lines, src: None, tok=None, window=0, cap=0,
-        infer_fn=lambda blocks: np.array([0.0 if "Menu" in b else 1.0 for b in blocks],
-                                         dtype=np.float32))
+        struct_features=lambda lines, src: None, strip_md=False, tok=None, cap=0,
+        infer_fn=lambda page: np.array([0.0 if "Menu" in b else 1.0 for b in page["blocks"]],
+                                       dtype=np.float32))
     return ex
 
 

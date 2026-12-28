@@ -13,13 +13,12 @@ PROBS = [0.9, 0.5, 0.3, 0.1]
 
 
 @pytest.fixture
-def ex(monkeypatch):
+def ex():
     """An Extractor whose dummy model scores the lines 0.9, 0.5, 0.3, 0.1."""
-    monkeypatch.setattr("htmlsift.extractor.prep_page", lambda tok, blocks, *a, **k: blocks)
     ex = Extractor()
     ex._model = SimpleNamespace(
-        features=lambda lines, src: None, tok=None, window=0, cap=0,
-        infer_fn=lambda blocks: np.array(PROBS[:len(blocks)], dtype=np.float32))
+        struct_features=lambda lines, src: None, strip_md=False, tok=None, cap=0,
+        infer_fn=lambda page: np.array(PROBS[:len(page["blocks"])], dtype=np.float32))
     return ex
 
 
@@ -56,7 +55,7 @@ def test_with_blocks_unthresholded(ex):
 def test_drop_title_uses_threshold(ex):
     page = ("<html><head><title>A page title</title></head><body>"
             "<h1>A page title</h1><p>Body.</p></body></html>")
-    ex._model.infer_fn = lambda blocks: np.array([0.3, 0.9], dtype=np.float32)
+    ex._model.infer_fn = lambda page: np.array([0.3, 0.9], dtype=np.float32)
     assert ex.extract(page, threshold=0.2) == "A page title\nBody."
     assert ex.extract(page, drop_title=True, threshold=0.2) == "Body."
 
@@ -64,7 +63,7 @@ def test_drop_title_uses_threshold(ex):
 def test_dedup_uses_threshold(ex):
     long = "A paragraph long enough to count as a repeat, " * 3
     page = f"<html><body><p>{long}</p><p>{long}</p></body></html>"
-    ex._model.infer_fn = lambda blocks: np.array([0.3, 0.9], dtype=np.float32)
+    ex._model.infer_fn = lambda page: np.array([0.3, 0.9], dtype=np.float32)
     assert ex.extract(page, dedup=True, threshold=0.5) == long.strip()
     assert ex.extract(page, dedup=True, threshold=0.2) == long.strip()
     assert ex.extract(page, threshold=0.2).count(long.strip()) == 2

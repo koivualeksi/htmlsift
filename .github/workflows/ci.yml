@@ -27,35 +27,47 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install (base deps only, no torch)
+      - name: Install dependencies
         if: matrix.resolution == 'highest'
-        run: pip install -e . ruff pytest
-      - name: Install lowest allowed versions (base deps only, no torch)
+        run: pip install -e . ruff pytest build
+      - name: Install lowest allowed versions
         if: matrix.resolution == 'lowest-direct'
         run: |
           pip install uv
           uv pip install --system --resolution lowest-direct -e .
-          pip install ruff pytest
+          pip install ruff pytest build
       - name: Show installed versions
         run: pip list
       - name: Lint
-        run: ruff check src tests
+        run: ruff check src tests tools/stage_weights.py
       - name: Read pinned bundle revision
         id: rev
         run: |
           rev=$(sed -n 's/^REVISION = "\([0-9a-f]\{40\}\)".*/\1/p' src/htmlsift/_artifacts.py)
           test -n "$rev" || { echo "REVISION not found in _artifacts.py"; exit 1; }
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
-      - name: Cache mini bundle
+      - name: Cache staged mini weights
         uses: actions/cache@v4
         with:
-          path: ~/.cache/huggingface/hub
-          key: htmlsift-mini-${{ steps.rev.outputs.rev }}
-      - name: Fetch mini bundle (no network on a cache hit)
+          path: src/htmlsift/weights
+          key: htmlsift-weights-${{ steps.rev.outputs.rev }}
+      - name: Stage and verify mini weights (no network on a cache hit)
         run: |
-          htmlsift download mini
-          dir="$HOME/.cache/huggingface/hub/models--koivualeksi--htmlsift-release/snapshots/${{ steps.rev.outputs.rev }}/mini"
-          test -f "$dir/manifest.json" || { echo "bundle not at $dir"; exit 1; }
-          echo "HTMLSIFT_BUNDLE=$dir" >> "$GITHUB_ENV"
-      - name: Test (model goldens included)
+          python tools/stage_weights.py
+          python tools/stage_weights.py --check
+      - name: Test (bundled model goldens included)
         run: pytest -q -rs
+      - name: Verify wheel bundles all 6 weight files
+        if: matrix.resolution == 'highest' && matrix.python-version == '3.13'
+        run: |
+          python -m build --wheel --outdir dist-ci
+          python -c '
+          import glob, zipfile
+          from htmlsift._artifacts import WEIGHTS_SHA256
+          whl = glob.glob("dist-ci/htmlsift-*.whl")[0]
+          with zipfile.ZipFile(whl) as z:
+              names = set(z.namelist())
+          missing = [fn for fn in WEIGHTS_SHA256 if f"htmlsift/weights/{fn}" not in names]
+          assert not missing, f"wheel missing weights: {missing}"
+          print(f"verified {len(WEIGHTS_SHA256)} weights in {whl}")
+          '

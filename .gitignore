@@ -20,9 +20,10 @@ venv/
 .ruff_cache/
 .mypy_cache/
 
-# Local model artifacts (weights are never committed; the package fetches them from HF)
+# Local model artifacts (weights are staged into src/htmlsift/weights/ at build time, never committed)
 *.pt
 *.onnx
+src/htmlsift/weights/
 
 # Local dev bundles (e.g. localbundle/mini with graphs + tokenizer.json + manifest.json)
 localbundle/
