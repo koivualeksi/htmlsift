@@ -71,7 +71,7 @@ def page_members(enc, blocks):
 def window_starts(n, window, stride=None):
     """Start offsets of the windows tiling n tokens (n > window). stride defaults to
     window // 2 (50% overlap); the last window snaps back to n - window so the tail
-    is always fully covered. Shared with the encoder stitch (torch_infer.pool_page),
+    is always fully covered. Shared with the encoder stitch (`htmlsift-research`),
     so window boundaries are defined in one place."""
     stride = stride or window // 2
     starts = list(range(0, n - window + 1, stride))

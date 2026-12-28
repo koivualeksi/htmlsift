@@ -17,14 +17,13 @@ def _page(body):
 
 
 @pytest.fixture
-def drop_first(monkeypatch):
+def drop_first():
     """An Extractor whose dummy model drops the first line, keeps the rest."""
-    monkeypatch.setattr("htmlsift.extractor.prep_page", lambda tok, blocks, *a, **k: blocks)
     ex = Extractor()
     ex._model = SimpleNamespace(
-        features=lambda lines, src: None, tok=None, window=0, cap=0,
-        infer_fn=lambda blocks: np.array([0.0] + [1.0] * (len(blocks) - 1),
-                                         dtype=np.float32))
+        struct_features=lambda lines, src: None, strip_md=False, tok=None, cap=0,
+        infer_fn=lambda page: np.array([0.0] + [1.0] * (len(page["blocks"]) - 1),
+                                       dtype=np.float32))
     return ex
 
 
@@ -74,14 +73,13 @@ def test_with_drop_title(keep_all):
 
 
 @pytest.fixture
-def drop_second(monkeypatch):
+def drop_second():
     """An Extractor whose dummy model drops the second line, keeps the rest."""
-    monkeypatch.setattr("htmlsift.extractor.prep_page", lambda tok, blocks, *a, **k: blocks)
     ex = Extractor()
     ex._model = SimpleNamespace(
-        features=lambda lines, src: None, tok=None, window=0, cap=0,
-        infer_fn=lambda blocks: np.array([1.0, 0.0] + [1.0] * (len(blocks) - 2),
-                                         dtype=np.float32))
+        struct_features=lambda lines, src: None, strip_md=False, tok=None, cap=0,
+        infer_fn=lambda page: np.array([1.0, 0.0] + [1.0] * (len(page["blocks"]) - 2),
+                                       dtype=np.float32))
     return ex
 
 

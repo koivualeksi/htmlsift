@@ -3,17 +3,16 @@
 ## What this is
 
 A pip-installable web main-content extractor. HTML string in, clean
-text / HTML / markdown out, using the trained htmlsift models. Apache-2.0.
-This is the production inference package; model training and reproduction
-live in the separate research repo (see Resources).
+text / HTML / markdown out, using the trained pure-NumPy `mini` model
+(int4-asym mmap table + StructNet + BiGRU, CPU, no PyTorch or onnxruntime).
+Apache-2.0. This is the production inference package; model training, the
+311M `base` teacher, and reproduction live in `htmlsift-research`.
 
-Two modes:
-- `mini` (default) — pure-NumPy int4-asym + StructNet BiGRU, CPU, no PyTorch or onnxruntime. `pip install htmlsift`
-- `base` — 311M torch encoder, GPU-capable. `pip install htmlsift[full]`
-
-Model weights are not in the repo. They are fetched from the Hugging Face
-Hub on first use, pinned by commit SHA per release (see
-`src/htmlsift/_artifacts.py`).
+Model weights (4.7 MB) are not committed to git. They are staged into
+`src/htmlsift/weights/` (gitignored) at wheel build / release time from
+`koivualeksi/htmlsift-release` pinned by commit SHA and SHA-256 digest
+(see `src/htmlsift/_artifacts.py` and `tools/stage_weights.py`), so
+installed wheels work completely offline with zero runtime downloads.
 
 ## Licence and dependencies
 
@@ -25,20 +24,21 @@ stay Apache-2.0. Changes that pull in a GPL dependency (for example
 ## Layout
 
 - `src/htmlsift/` — the package. Public API in `extractor.py`
-  (`Extractor`, `extract`); model assembly in `loader.py`; bundle fetch
-  in `_artifacts.py`; CLI in `cli.py`.
+  (`Extractor`, `PageTooLarge`, `extract`); model assembly in `loader.py`;
+  bundled weight paths and SHA-256 digests in `_artifacts.py`; CLI in
+  `cli.py`; staged weights in `weights/` (gitignored).
 - `src/htmlsift/core/` — the pipeline: parse/render, prep, features,
-  struct_features, inference (`numpy_infer.py` for mini, `onnx_infer.py` for
-  legacy local bundles, `torch_infer.py` for base).
+  struct_features, tokenizer, pure-NumPy inference (`numpy_infer.py`).
+- `tools/stage_weights.py` — stdlib-only script to stage/verify weights
+  into `src/htmlsift/weights/`.
 - `tests/` — golden and unit tests.
 
 ## Working with the code
 
-- Backends are imported lazily, so a default install never loads torch;
-  the torch/transformers imports live in `core/torch_infer.py`.
-- Lint: `ruff check src tests`
-- Test: `pytest -q`. Model golden tests skip unless `HTMLSIFT_BUNDLE`
-  points at a local bundle (e.g. `localbundle/mini`).
+- Stage weights once in a fresh checkout: `python tools/stage_weights.py`
+- Lint: `ruff check src tests tools/stage_weights.py`
+- Test: `pytest -q` (uses `HTMLSIFT_BUNDLE` if set, otherwise staged
+  `src/htmlsift/weights/`).
 
 ## Resources
 

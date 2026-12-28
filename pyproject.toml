@@ -26,12 +26,8 @@ dependencies = [
     "tokenizers>=0.21,<0.24",
     "lxml>=5.1.1,<7",
     "numpy>=1.26.4",
-    "huggingface-hub>=0.26.5",
     "w3lib>=2.3.1,<3",
 ]
-
-[project.optional-dependencies]
-full = ["torch>=2.7.1", "transformers>=5.1,<6"] # unlocks the base 311m model
 
 [project.urls]
 Repository = "https://github.com/koivualeksi/htmlsift"
@@ -45,6 +41,19 @@ htmlsift = "htmlsift.cli:main"
 
 [tool.hatch.version]
 path = "src/htmlsift/__init__.py"
+
+[tool.hatch.build]
+artifacts = ["src/htmlsift/weights/*"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/htmlsift",
+    "/tests",
+    "/tools/stage_weights.py",
+    "/LICENSE",
+    "/README.pypi.md",
+    "/pyproject.toml",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/htmlsift"]

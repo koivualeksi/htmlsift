@@ -1,11 +1,9 @@
-"""Full-pipeline goldens: extract() output pinned end to end for every output mode. Needs
-a local mini bundle, so skipped unless HTMLSIFT_BUNDLE points at one (e.g. localbundle/mini).
-Bless the references once, then every run compares:
+"""Full-pipeline goldens: extract() output pinned end to end for every output mode.
+Uses HTMLSIFT_BUNDLE if set, otherwise the weights staged in src/htmlsift/weights/
+(run `python tools/stage_weights.py` in a git checkout). Bless the references once,
+then every run compares:
 
-    HTMLSIFT_BUNDLE=...\\localbundle\\mini HTMLSIFT_BLESS=1 pytest tests/test_extract_golden.py
-
-The references track the model in the bundle (the fABC s1 keeper, the one release.py
-publishes), so they also guard the shipped mini model.
+    HTMLSIFT_BLESS=1 pytest tests/test_extract_golden.py
 """
 import os
 from pathlib import Path
@@ -13,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from htmlsift import Extractor
+from htmlsift._artifacts import WEIGHTS_DIR
 
 DATA = Path(__file__).parent / "data"
 BUNDLE = os.environ.get("HTMLSIFT_BUNDLE")
@@ -22,9 +21,11 @@ GOLDENS = {"text": "sample.extracted.txt", "html": "sample.extracted.html",
 
 @pytest.fixture(scope="module")
 def extractor():
-    if not BUNDLE:
-        pytest.skip("set HTMLSIFT_BUNDLE to a local mini bundle dir")
-    return Extractor(bundle_dir=BUNDLE)
+    if BUNDLE:
+        return Extractor(bundle_dir=BUNDLE)
+    if (WEIGHTS_DIR / "manifest.json").is_file():
+        return Extractor()
+    pytest.skip("stage weights with tools/stage_weights.py or set HTMLSIFT_BUNDLE")
 
 
 @pytest.mark.parametrize("output", list(GOLDENS))
@@ -35,7 +36,7 @@ def test_extract_golden(extractor, output):
     if os.environ.get("HTMLSIFT_BLESS"):
         golden.write_text(got, encoding="utf-8")
     assert golden.exists(), \
-        f"{golden.name} missing; bless with HTMLSIFT_BUNDLE=... HTMLSIFT_BLESS=1 pytest"
+        f"{golden.name} missing; bless with HTMLSIFT_BLESS=1 pytest tests/test_extract_golden.py"
     assert got == golden.read_text(encoding="utf-8")
 
 

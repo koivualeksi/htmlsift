@@ -7,10 +7,14 @@ from htmlsift import Extractor
 
 
 @pytest.fixture
-def keep_all(monkeypatch):
+def keep_all():
     """An Extractor whose dummy model scores every line 1.0."""
-    monkeypatch.setattr("htmlsift.extractor.prep_page", lambda tok, blocks, *a, **k: blocks)
     ex = Extractor()
-    ex._model = SimpleNamespace(features=lambda lines, src: None, tok=None, window=0, cap=0,
-                                infer_fn=lambda blocks: np.ones(len(blocks), dtype=np.float32))
+    ex._model = SimpleNamespace(
+        struct_features=lambda lines, src: None,
+        strip_md=False,
+        tok=None,
+        cap=0,
+        infer_fn=lambda page: np.ones(len(page["blocks"]), dtype=np.float32),
+    )
     return ex

@@ -162,8 +162,8 @@ def test_pruned_tree_holds_the_selected_lines(name):
 
 
 def test_extract_html_and_markdown_drop_rejected_lines(keep_all):
-    keep_all._model.infer_fn = lambda blocks: np.array(
-        [0.0 if "Share" in b else 1.0 for b in blocks], dtype=np.float32)
+    keep_all._model.infer_fn = lambda page: np.array(
+        [0.0 if "Share" in b else 1.0 for b in page["blocks"]], dtype=np.float32)
     page = "<html><body><div>Share | Login<p>Article</p>Share this</div></body></html>"
     assert keep_all.extract(page) == "Article"
     assert keep_all.extract(page, "markdown") == "Article"

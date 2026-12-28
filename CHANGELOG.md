@@ -6,6 +6,50 @@ All notable changes to htmlsift are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+### Changed
+- **Bundled `mini` weights (zero runtime downloads):**
+  - The 6 pinned `0.5.0` `mini` weight files (4.71 MB uncompressed from
+    `koivualeksi/htmlsift-release` commit `86db114`) are now staged into
+    `src/htmlsift/weights/` (gitignored) at wheel/sdist build time via stdlib-only
+    `tools/stage_weights.py` with SHA-256 verification, and included in Hatch wheel and
+    sdist builds. Installed packages work completely offline with no Hugging Face Hub
+    requests at runtime. Model weights and inference outputs are unchanged from `0.5.0`
+    (fingerprint `416b3189a07affd4`).
+  - `_artifacts.py` retains `REPO`, `REVISION`, `Manifest`, and
+    `resolve_bundle("mini", local_dir=...)` for local bundle overrides and development;
+    `resolve_bundle("mini")` resolves the bundled `src/htmlsift/weights/` directory.
+- Dropped `huggingface-hub` from direct dependencies; `pyproject.toml` now declares 4
+  direct dependencies (`tokenizers`, `lxml`, `numpy`, `w3lib`).
+- `htmlsift --version` now prints `deps: numpy ..., lxml ..., tokenizers ..., w3lib ...`
+  instead of separate `mini:` / `base:` backend lines.
+- CI and publish workflows now stage and SHA-256-verify weights via
+  `tools/stage_weights.py`, lint `tools/stage_weights.py`, run golden tests against the
+  bundled weights, and assert all 6 weight files are present inside the built wheel.
+- **Docs & benchmarks:** Synced `0.5.0` zero-shot (WebMainBench 7,809 / 545, WCXB
+  Dev/Test, DAnIEL) and pretraining pipeline yield (NeMo Curator 1.4.0, `datatrove`
+  FineWeb / FineWeb-2) results, streamlined `README.md` and `README.pypi.md` for the
+  single-model offline package, and updated `docs/assets/daniel-en-ladder*.svg` to the
+  `0.5.0` `mini` cross-lingual policy transfer results (`0.8935` zero-shot → `0.9001` at
+  100 EN → `0.9242` at 400 EN across unseen `el`/`pl`/`ru`/`zh`).
+
+### Removed
+- Removed the 311M `base` torch model, the `htmlsift[full]` optional extra,
+  `core/torch_infer.py`, `core/band.py`, and `docs/assets/gpu_speed_accuracy_lite*.svg`.
+  `base` remains in `htmlsift-research` as the GPU distillation teacher for `mini`.
+  Passing `mode="base"` to `Extractor()`, `extract()`, `load_model()`,
+  `resolve_bundle()`, or `--mode base` now raises a `ValueError` pointing to
+  `htmlsift-research`. `mode="mini"` remains accepted as an optional no-op for backwards
+  compatibility.
+- Removed the legacy ONNX runtime path (`core/onnx_infer.py`, `tests/test_onnx_infer.py`)
+  and older `.npy`/ONNX local bundle layouts (`load_model()` now loads only the
+  pure-NumPy StructNet + fp16 BiGRU bundle format; non-ONNX unit tests were ported to
+  `tests/test_numpy_infer.py`).
+- Removed `threads` and `device` keyword arguments from `Extractor.__init__()` and
+  `load_model()`, and `--device` from `htmlsift extract`.
+- Removed the `htmlsift download` CLI command.
+
 ## [0.5.0] - 2026-12-23
 
 ### Changed
@@ -304,7 +348,8 @@ Documentation and packaging metadata only — no code or model changes since 0.1
   warning on CPU fallback.
 - Model bundles fetched from the Hugging Face Hub, pinned to a fixed commit revision.
 
-[Unreleased]: https://github.com/koivualeksi/htmlsift/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/koivualeksi/htmlsift/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/koivualeksi/htmlsift/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/koivualeksi/htmlsift/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/koivualeksi/htmlsift/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/koivualeksi/htmlsift/compare/v0.3.1...v0.4.0

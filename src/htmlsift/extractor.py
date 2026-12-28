@@ -11,11 +11,11 @@ import numpy as np
 from lxml import etree
 from lxml import html as lxml_html
 
+from ._artifacts import check_mode
 from ._decode import prepare_input
 from ._links import effective_base, make_absolute
 from ._sanitize import sanitize
 from ._title import find_title, norm
-from .core.prep_page import prep_page
 from .core.prune import prune
 from .core.render import FLAG_PRE, FLAG_ROW, _render_extract, parse, render_tree
 from .core.struct_features import strip_md
@@ -118,21 +118,19 @@ def _dedup(blocks, block_flags, probs, threshold=THRESHOLD):
 
 
 class Extractor:
-    """Main-content extractor for one mode. The model loads on the first extract() call
-    and is reused, so create one Extractor and call it many times."""
+    """Main-content extractor. The model loads on the first extract() call and is reused,
+    so create one Extractor and call it many times. `mode` is kept for backwards
+    compatibility and only accepts 'mini'."""
 
-    def __init__(self, mode="mini", *, bundle_dir=None, threads=None, device=None):
-        self.mode = mode
+    def __init__(self, mode="mini", *, bundle_dir=None):
+        self.mode = check_mode(mode)
         self._bundle_dir = bundle_dir
-        self._threads = threads
-        self._device = device
         self._model = None
 
     @property
     def model(self):
         if self._model is None:
-            self._model = load_model(self.mode, bundle_dir=self._bundle_dir,
-                                     threads=self._threads, device=self._device)
+            self._model = load_model(self.mode, bundle_dir=self._bundle_dir)
         return self._model
 
     def extract(self, html, output="text", with_blocks=False, *, encoding=None, base_url=None,
@@ -228,30 +226,11 @@ class Extractor:
                 block_flags.append(line_flags[i])
         if not blocks:
             return root, [], [], [], [], [], empty
-        is_mini = getattr(self.model, "mode", None) == "mini"
-        if getattr(self.model, "arch", None) == "struct":
-            struct = self.model.struct_features(lines, line_src)
-            # Match StructNet training tokenization: strip_md on rstripped blocks.
-            tok_blocks = [strip_md(b) for b in blocks] if self.model.strip_md else blocks
-            if is_mini:
-                page = {"tok": self.model.tok, "blocks": tok_blocks, "cap": self.model.cap,
-                        "struct": struct}
-            else:
-                page = prep_page(self.model.tok, tok_blocks, self.model.window, cap=self.model.cap)
-                page["struct"] = struct
-        else:
-            feats = self.model.features(lines, line_src)          # on RAW lines
-            if is_mini:
-                from .core import numpy_infer
-                if len(blocks) > numpy_infer.CHUNK:
-                    page = {"tok": self.model.tok, "blocks": blocks, "cap": self.model.cap,
-                            "feats": feats}
-                else:
-                    page = prep_page(self.model.tok, blocks, self.model.window,
-                                     cap=self.model.cap, feats=feats)
-            else:
-                page = prep_page(self.model.tok, blocks, self.model.window,
-                                 cap=self.model.cap, feats=feats)
+        struct = self.model.struct_features(lines, line_src)
+        # Match StructNet training tokenization: strip_md on rstripped blocks.
+        tok_blocks = [strip_md(b) for b in blocks] if self.model.strip_md else blocks
+        page = {"tok": self.model.tok, "blocks": tok_blocks, "cap": self.model.cap,
+                "struct": struct}
         return (root, blocks, block_plain, block_src, block_pieces, block_flags,
                 self.model.infer_fn(page))
 
